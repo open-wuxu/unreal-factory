@@ -323,7 +323,7 @@ function createPath(materials) {
   // 石板周围与缝隙里的碎石
   let placed = 0;
   let guard = 0;
-  while (placed < 54 && guard++ < 900) {
+  while (placed < 72 && guard++ < 1200) {
     const slab = rng.pick(slabs);
     const a = rng.range(0, Math.PI * 2);
     const r = rng.range(1.04, 1.42);

@@ -247,6 +247,121 @@ export function createProps(materials) {
     }
   }
 
+  // ============================================================
+  // 花坛前的木质长椅（椅背朝南、面向花坛；拼板座面 + 扶手 + 靠背）
+  // ============================================================
+  {
+    const { x: bx, z: bz } = DECOR.bench;
+    const put = (key, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) =>
+      add(key, placeGeometry(boxAt(w, h, d), { x: bx + x, y, z: bz + z, rx, ry, rz }));
+    for (const sx of [-1, 1]) {
+      // 前腿延伸为扶手立柱，后腿延伸为靠背立柱
+      put("woodDark", 0.045, 0.55, 0.045, sx * 0.34, 0.275, -0.11);
+      put("woodDark", 0.045, 0.84, 0.045, sx * 0.34, 0.42, 0.125);
+      put("woodDark", 0.055, 0.04, 0.31, sx * 0.34, 0.55, 0.01);
+      put("woodDark", 0.045, 0.04, 0.27, sx * 0.34, 0.345, 0.01);
+    }
+    // 座面三块拼板
+    for (const [zi, key] of [
+      [-0.092, "woodLight"],
+      [0.0, "wood"],
+      [0.092, "woodLight"],
+    ]) {
+      put(key, 0.8, 0.035, 0.088, 0, 0.3625, zi);
+    }
+    // 靠背横板与竖条
+    put("woodLight", 0.8, 0.07, 0.035, 0, 0.77, 0.125);
+    put("wood", 0.8, 0.055, 0.03, 0, 0.61, 0.125);
+    for (const sx of [-0.2, 0, 0.2]) {
+      put("wood", 0.055, 0.14, 0.024, sx, 0.69, 0.125);
+    }
+    put("woodDark", 0.64, 0.035, 0.035, 0, 0.13, 0.01);
+  }
+
+  // ============================================================
+  // 院门内侧的木信箱（小坡顶盖 + 门板 + 侧旗）
+  // ============================================================
+  {
+    const { x, z } = DECOR.mailbox;
+    addBox("stoneCool", 0.15, 0.03, 0.15, x, 0.015, z);
+    addBox("woodDark", 0.055, 0.6, 0.055, x, 0.33, z);
+    addBox("wood", 0.18, 0.14, 0.3, x, 0.7, z);
+    addBox("woodDark", 0.22, 0.028, 0.34, x, 0.784, z);
+    addBox("woodDark", 0.14, 0.022, 0.34, x, 0.808, z);
+    addBox("woodLight", 0.15, 0.105, 0.012, x, 0.7, z + 0.156);
+    addBox("metal", 0.02, 0.035, 0.02, x, 0.74, z + 0.168);
+    addBox("terracotta", 0.014, 0.1, 0.02, x + 0.098, 0.72, z + 0.02);
+    addBox("terracotta", 0.014, 0.045, 0.075, x + 0.098, 0.78, z - 0.02);
+  }
+
+  // ============================================================
+  // 花坛旁的黄铜洒水壶（壶身 + 壶嘴莲蓬 + 提手）
+  // ============================================================
+  {
+    const { x, z } = DECOR.wateringCan;
+    const ry = 0.55;
+    const place = (geo) => {
+      geo.rotateY(ry);
+      geo.translate(x, 0, z);
+      return geo;
+    };
+    const body = new THREE.CylinderGeometry(0.082, 0.095, 0.17, 9);
+    body.translate(0, 0.085, 0);
+    add("metal", place(body));
+    const rim = new THREE.CylinderGeometry(0.086, 0.086, 0.02, 9);
+    rim.translate(0, 0.176, 0);
+    add("metal", place(rim));
+    const spoutDir = 0.95;
+    const spout = new THREE.CylinderGeometry(0.014, 0.024, 0.24, 6);
+    spout.rotateZ(-spoutDir);
+    spout.translate(0.075 + Math.sin(spoutDir) * 0.12, 0.05 + Math.cos(spoutDir) * 0.12, 0);
+    add("metal", place(spout));
+    const rose = new THREE.ConeGeometry(0.038, 0.045, 8);
+    rose.rotateZ(Math.PI - spoutDir);
+    rose.translate(
+      0.075 + Math.sin(spoutDir) * 0.255,
+      0.05 + Math.cos(spoutDir) * 0.255,
+      0,
+    );
+    add("metal", place(rose));
+    const handle = new THREE.TorusGeometry(0.075, 0.012, 4, 8, Math.PI);
+    handle.translate(-0.01, 0.17, 0);
+    add("metal", place(handle));
+  }
+
+  // ============================================================
+  // 前院草坪上的石质鸟浴盆（基座 + 立柱 + 水盆 + 浅水面 + 碎石）
+  // ============================================================
+  {
+    const { x, z } = DECOR.birdbath;
+    const base = new THREE.CylinderGeometry(0.16, 0.19, 0.06, 9);
+    base.translate(x, 0.03, z);
+    add("stoneCool", base);
+    const stem = new THREE.CylinderGeometry(0.048, 0.068, 0.36, 8);
+    stem.translate(x, 0.24, z);
+    add("stone", stem);
+    const collar = new THREE.CylinderGeometry(0.1, 0.068, 0.05, 8);
+    collar.translate(x, 0.445, z);
+    add("stoneCool", collar);
+    const bowl = new THREE.CylinderGeometry(0.21, 0.13, 0.075, 10);
+    bowl.translate(x, 0.507, z);
+    add("stoneWarm", bowl);
+    const surface = new THREE.CylinderGeometry(0.175, 0.175, 0.012, 10);
+    surface.translate(x, 0.54, z);
+    add("water", surface);
+    for (const [dx, dz, s, key] of [
+      [0.24, 0.1, 0.04, "rockA"],
+      [-0.2, 0.16, 0.032, "rockB"],
+      [-0.06, -0.24, 0.028, "rockC"],
+    ]) {
+      const g = new THREE.IcosahedronGeometry(1, 0);
+      g.scale(s * 1.2, s * 0.65, s);
+      g.rotateY(rng.range(0, Math.PI * 2));
+      g.translate(x + dx, 0.014, z + dz);
+      add(key, g);
+    }
+  }
+
   for (const [key, parts] of buckets) {
     const mesh = mergeParts(parts, materials[key]);
     if (mesh) {

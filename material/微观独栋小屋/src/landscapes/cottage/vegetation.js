@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { DECOR, HOUSE, PATH, YARD } from "./layout.js";
+import { DECOR, FLOWER_BUSHES, HOUSE, PATH, YARD } from "./layout.js";
 import {
   boxAt,
   createTubeGeometry,
@@ -62,6 +62,9 @@ const TREE_DEFS = [
       { p: [-0.28, 4.12, 0.1], s: [0.42, 0.35, 0.4], ry: 5.1, key: "leafE" },
       { p: [0.4, 3.3, -0.36], s: [0.46, 0.38, 0.42], ry: 1.9, key: "leafD" },
       { p: [-0.74, 2.64, -0.06], s: [0.42, 0.34, 0.38], ry: 4.6, key: "leafA" },
+      { p: [-0.96, 3.12, 0.16], s: [0.36, 0.3, 0.34], ry: 2.4, key: "leafD" },
+      { p: [0.34, 2.72, 0.86], s: [0.4, 0.34, 0.38], ry: 5.3, key: "leafA" },
+      { p: [0.86, 3.34, -0.38], s: [0.38, 0.32, 0.36], ry: 1.1, key: "leafB" },
     ],
   },
   {
@@ -105,6 +108,8 @@ const TREE_DEFS = [
       { p: [0.36, 2.9, 0.12], s: [0.5, 0.42, 0.46], ry: 1.8, key: "leafA" },
       { p: [0.2, 2.28, 0.48], s: [0.44, 0.38, 0.42], ry: 3.0, key: "leafD" },
       { p: [-0.1, 2.62, 0.34], s: [0.4, 0.34, 0.36], ry: 4.9, key: "leafE" },
+      { p: [-0.74, 2.34, -0.34], s: [0.38, 0.32, 0.36], ry: 2.8, key: "leafB" },
+      { p: [0.84, 2.46, 0.28], s: [0.4, 0.34, 0.36], ry: 0.6, key: "leafC" },
     ],
   },
   {
@@ -147,6 +152,8 @@ const TREE_DEFS = [
       { p: [0.22, 2.0, 0.34], s: [0.38, 0.32, 0.34], ry: 5.2, key: "leafD" },
       { p: [-0.34, 2.02, -0.26], s: [0.36, 0.3, 0.32], ry: 0.8, key: "leafE" },
       { p: [0.14, 1.52, 0.34], s: [0.34, 0.28, 0.32], ry: 3.6, key: "leafC" },
+      { p: [0.52, 1.82, 0.24], s: [0.32, 0.27, 0.3], ry: 1.5, key: "leafE" },
+      { p: [-0.52, 1.78, -0.2], s: [0.3, 0.26, 0.28], ry: 3.9, key: "leafD" },
     ],
   },
 ];
@@ -174,6 +181,11 @@ const ROCKS = [
   { x: -5.1, z: -5.0, s: 0.27, key: "rockC" },
   { x: 4.95, z: 5.25, s: 0.18, key: "rockA" },
   { x: -4.05, z: 1.15, s: 0.15, key: "rockC" },
+  { x: 5.45, z: -2.4, s: 0.2, key: "rockA" },
+  { x: -5.5, z: 1.6, s: 0.19, key: "rockB" },
+  { x: 0.9, z: -5.5, s: 0.24, key: "rockC" },
+  { x: -3.2, z: 5.45, s: 0.17, key: "rockA" },
+  { x: 3.45, z: 5.5, s: 0.15, key: "rockB" },
 ];
 
 /** 裸露泥土地块（中心 + 半径），均位于建筑 / 石板路之外。 */
@@ -415,6 +427,40 @@ function createBushes(materials, blobVariants) {
       add(c.key, g);
     });
   }
+
+  // 两丛开花的观赏灌木：低矮叶簇 + 贴在冠缘的绣球状花簇
+  for (const fb of FLOWER_BUSHES) {
+    const baseY = terrainHeight(fb.x, fb.z);
+    const s = fb.s;
+    const clusters = [
+      { dx: 0, dy: s * 0.62, dz: 0, s: [s * 1.12, s * 0.86, s * 1.02], key: "leafB" },
+      { dx: -0.58 * s, dy: s * 0.46, dz: 0.34 * s, s: [s * 0.7, s * 0.56, s * 0.66], key: "leafC" },
+      { dx: 0.56 * s, dy: s * 0.5, dz: -0.28 * s, s: [s * 0.68, s * 0.54, s * 0.64], key: "leafD" },
+      { dx: 0.05 * s, dy: s * 0.94, dz: 0.12 * s, s: [s * 0.56, s * 0.46, s * 0.52], key: "leafE" },
+    ];
+    clusters.forEach((c, i) => {
+      const vi = (((i + Math.round(fb.x * 3)) % blobVariants.length) + blobVariants.length) % blobVariants.length;
+      const g = blobVariants[vi].clone();
+      g.scale(...c.s);
+      g.rotateY(rng.range(0, Math.PI * 2));
+      g.translate(fb.x + c.dx, baseY + c.dy, fb.z + c.dz);
+      add(c.key, g);
+    });
+    const blossomSpots = [
+      [-0.8, 0.92, 0.5], [0.52, 1.08, 0.7], [0.9, 0.72, 0.08], [-0.86, 0.66, -0.24],
+      [0.1, 1.32, 0.28], [-0.32, 1.1, -0.7], [0.62, 0.76, -0.62], [-0.14, 0.86, 0.96],
+      [0.24, 0.68, 0.86], [-0.62, 1.16, 0.16], [0.86, 0.98, -0.24], [-0.14, 0.62, -0.88],
+    ];
+    blossomSpots.forEach(([dx, dy, dz], i) => {
+      const b = blobVariants[(i + 2) % blobVariants.length].clone();
+      const bs = s * rng.range(0.15, 0.2);
+      b.scale(bs * 1.2, bs * 0.85, bs * 1.1);
+      b.rotateY(rng.range(0, Math.PI * 2));
+      b.translate(fb.x + dx * s, baseY + dy * s, fb.z + dz * s);
+      add(fb.palette[i % fb.palette.length], b);
+    });
+  }
+
   const group = new THREE.Group();
   group.name = "bushes";
   for (const [key, parts] of buckets) {
@@ -539,6 +585,55 @@ function createTuftGeometry(seed, { count, hMin, hMax, spread, width }) {
   return g;
 }
 
+/** 草甸小花几何体：贴地的 5 瓣平展小花（实例化，用于草坪上的零星小花）。 */
+function createMeadowFlowerGeometry() {
+  const positions = [];
+  const petals = 5;
+  const baseY = 0.045;
+  const r = 0.032;
+  for (let k = 0; k < petals; k++) {
+    const a = (k / petals) * Math.PI * 2;
+    const cx = Math.cos(a);
+    const cz = Math.sin(a);
+    const sx = -Math.sin(a);
+    const sz = Math.cos(a);
+    const c = [cx * r * 0.2, baseY + 0.006, cz * r * 0.2];
+    const tip = [cx * r, baseY + 0.004, cz * r];
+    const left = [cx * r * 0.62 - sx * r * 0.38, baseY + 0.014, cz * r * 0.62 - sz * r * 0.38];
+    const right = [cx * r * 0.62 + sx * r * 0.38, baseY + 0.014, cz * r * 0.62 + sz * r * 0.38];
+    positions.push(...c, ...left, ...tip, ...c, ...tip, ...right);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 低矮莲座状地被叶丛：6 片宽叶放射展开（实例化）。 */
+function createRosetteGeometry() {
+  const positions = [];
+  const leaves = 6;
+  for (let k = 0; k < leaves; k++) {
+    const a = (k / leaves) * Math.PI * 2 + 0.35;
+    const L = 0.15 + (k % 2) * 0.045;
+    const w = 0.075;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    const sx = -Math.sin(a);
+    const sz = Math.cos(a);
+    const lift = 0.07;
+    const base = [0, 0.006, 0];
+    const left = [dx * L * 0.5 - sx * w * 0.5, lift * 0.8, dz * L * 0.5 - sz * w * 0.5];
+    const tip = [dx * L, lift * 0.35, dz * L];
+    const right = [dx * L * 0.5 + sx * w * 0.5, lift * 0.8, dz * L * 0.5 + sz * w * 0.5];
+    positions.push(...base, ...left, ...tip, ...base, ...tip, ...right);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 function isInsideYard(x, z, margin = 0) {
   return (
     x > YARD.minX - margin &&
@@ -573,6 +668,18 @@ function isGroundPropClear(x, z) {
   // 屋前陶盆
   const pot = DECOR.potFront;
   if (Math.hypot(x - pot.x, z - pot.z) < 0.24) return false;
+  // 花坛前长椅
+  const bn = DECOR.bench;
+  if (Math.abs(x - bn.x) < 0.5 && Math.abs(z - bn.z) < 0.26) return false;
+  // 信箱 / 洒水壶 / 鸟浴盆
+  const mb = DECOR.mailbox;
+  if (Math.hypot(x - mb.x, z - mb.z) < 0.2) return false;
+  const wc = DECOR.wateringCan;
+  if (Math.hypot(x - wc.x, z - wc.z) < 0.18) return false;
+  const bb = DECOR.birdbath;
+  if (Math.hypot(x - bb.x, z - bb.z) < 0.3) return false;
+  // 开花观赏灌木
+  for (const fb of FLOWER_BUSHES) if (Math.hypot(x - fb.x, z - fb.z) < fb.s + 0.12) return false;
   // 树干、灌木、石块
   for (const t of TREE_DEFS) if (Math.hypot(x - t.x, z - t.z) < 0.36) return false;
   for (const b of BUSHES) if (Math.hypot(x - b.x, z - b.z) < b.s + 0.1) return false;
@@ -604,7 +711,7 @@ function createGrassTufts(materials) {
   // 1. 院内随机草丛（疏密变化：靠边缘略密，中部随机留白）
   let guard = 0;
   let insideCount = 0;
-  while (insideCount < 140 && guard++ < 6000) {
+  while (insideCount < 156 && guard++ < 6000) {
     const x = rng.range(-4.42, 4.42);
     const z = rng.range(-4.32, 4.42);
     if (!isTuftClear(x, z)) continue;
@@ -733,6 +840,107 @@ function createGrassTufts(materials) {
     tallPalette,
     { kind: "instanced", amplitude: 0.36, frequency: 1.7, phase: 1.3 },
   );
+
+  // 6. 草坪上的零星草甸小花（贴地 5 瓣小花，实例化）
+  {
+    const flowerSpots = [];
+    let g = 0;
+    let inCount = 0;
+    while (inCount < 68 && g++ < 5000) {
+      const x = rng.range(-4.35, 4.35);
+      const z = rng.range(-4.25, 4.4);
+      if (!isTuftClear(x, z)) continue;
+      if (valueNoise2(x * 0.9 + 3.3, z * 0.9 - 6.1) < 0.44 && rng() < 0.65) continue;
+      flowerSpots.push({ x, z, scale: rng.range(0.75, 1.25) });
+      inCount++;
+    }
+    g = 0;
+    let outCount = 0;
+    while (outCount < 20 && g++ < 4000) {
+      const x = rng.range(-5.6, 5.6);
+      const z = rng.range(-5.6, 5.6);
+      if (isInsideYard(x, z, 0.14)) continue;
+      if (Math.min(6 - Math.abs(x), 6 - Math.abs(z)) < 0.3) continue;
+      if (!isTuftClear(x, z)) continue;
+      flowerSpots.push({ x, z, scale: rng.range(0.8, 1.3) });
+      outCount++;
+    }
+    const mesh = new THREE.InstancedMesh(createMeadowFlowerGeometry(), materials.grass, flowerSpots.length);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const palette = [0xf6efdf, 0xf3e7c4, 0xe9cf8e, 0xe2b0aa, 0xd3c8e0];
+    flowerSpots.forEach((p, i) => {
+      dummy.position.set(p.x, terrainHeight(p.x, p.z) - 0.002, p.z);
+      dummy.rotation.set(rng.range(-0.08, 0.08), rng.range(0, Math.PI * 2), rng.range(-0.08, 0.08));
+      dummy.scale.setScalar(p.scale * rng.range(0.85, 1.15));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      color.setHex(rng.pick(palette)).multiplyScalar(0.9 + rng() * 0.14);
+      mesh.setColorAt(i, color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.name = "meadow-flowers";
+    mesh.userData.environment = {
+      windResponsive: true,
+      wind: { kind: "instanced", amplitude: 0.2, frequency: 1.9, phase: 0.6 },
+    };
+    group.add(mesh);
+  }
+
+  // 7. 树根、鸟浴盆与围栏角落的低矮莲座叶丛（实例化）
+  {
+    const spots = [];
+    for (const t of TREE_DEFS) {
+      for (const [a, rr] of [
+        [0.5, 0.42],
+        [2.3, 0.46],
+        [4.5, 0.5],
+      ]) {
+        const x = t.x + Math.cos(a + t.phase) * rr;
+        const z = t.z + Math.sin(a + t.phase) * rr;
+        if (isTuftClear(x, z)) spots.push([x, z]);
+      }
+    }
+    const bb = DECOR.birdbath;
+    for (const [x, z] of [
+      [bb.x + 0.32, bb.z + 0.16],
+      [bb.x - 0.3, bb.z + 0.2],
+      [-4.28, -2.2],
+      [4.15, -4.2],
+      [-1.35, 5.0],
+      [0.38, 5.28],
+      [-4.3, 4.38],
+      [-2.3, 0.36],
+    ]) {
+      if (isTuftClear(x, z)) spots.push([x, z]);
+    }
+    const mesh = new THREE.InstancedMesh(createRosetteGeometry(), materials.grass, spots.length);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const palette = [0x6f8e6c, 0x7d9a74, 0x88a37e, 0x75916f];
+    spots.forEach(([x, z], i) => {
+      dummy.position.set(x, terrainHeight(x, z) - 0.004, z);
+      dummy.rotation.set(0, rng.range(0, Math.PI * 2), 0);
+      dummy.scale.setScalar(rng.range(0.72, 1.08));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      color.setHex(rng.pick(palette)).multiplyScalar(0.9 + rng() * 0.14);
+      mesh.setColorAt(i, color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.name = "ground-rosettes";
+    mesh.userData.environment = {
+      windResponsive: true,
+      wind: { kind: "instanced", amplitude: 0.14, frequency: 1.3, phase: 2.2 },
+    };
+    group.add(mesh);
+  }
   return group;
 }
 

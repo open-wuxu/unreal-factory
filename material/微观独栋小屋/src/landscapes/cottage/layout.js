@@ -56,4 +56,18 @@ export const DECOR = {
     { x: -2.28, z: 0.62 },
   ],
   potFront: { x: -2.15, z: 0.14 },
+  /** 花坛前的木质长椅（椅背朝南，面向花坛） */
+  bench: { x: -3.15, z: 0.98 },
+  /** 院门内侧的木信箱（开口朝院门外） */
+  mailbox: { x: -1.78, z: 4.36 },
+  /** 露台侧前方草坪上的黄铜洒水壶 */
+  wateringCan: { x: 1.15, z: 0.95 },
+  /** 前院草坪上的石质鸟浴盆 */
+  birdbath: { x: 1.25, z: 2.4 },
 };
+
+/** 两丛开花的观赏灌木（绣球状花簇）。 */
+export const FLOWER_BUSHES = [
+  { x: -3.9, z: -2.9, s: 0.3, palette: ["flowerLavender", "flowerCream", "flowerPink"] },
+  { x: 2.25, z: 2.2, s: 0.28, palette: ["flowerCream", "flowerPink", "flowerLavender"] },
+];

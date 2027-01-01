@@ -45,6 +45,10 @@ export function createMaterials() {
     terracotta: std(0xbd8163, { roughness: 0.88, map: textures.stone }),
     ceramic: std(0xe9e2d3, { roughness: 0.32, metalness: 0.04 }),
     mat: std(0x806955, { roughness: 0.99, map: textures.soil }),
+    /** 鼠尾草绿木百叶窗：为暖白墙面增加柔和的建筑色彩层次 */
+    shutter: std(0x8c9d88, { roughness: 0.88, map: textures.wood }),
+    /** 鸟浴盆水面：低粗糙度轻微反光 */
+    water: std(0x9dbec1, { roughness: 0.12, metalness: 0.06 }),
 
     // 院落与道具
     fencePost: std(0xb5946c, { roughness: 0.88, map: textures.wood }),
@@ -102,6 +106,8 @@ export function createMaterials() {
     terracotta: "stone",
     ceramic: "generic",
     mat: "generic",
+    shutter: "wood",
+    water: "generic",
     fencePost: "wood",
     fenceRail: "wood",
     gate: "wood",

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { HOUSE } from "./layout.js";
-import { boxAt, mergeParts, paintGeometry, placeGeometry } from "../../utils/geometry.js";
+import { boxAt, createTubeGeometry, mergeParts, paintGeometry, placeGeometry } from "../../utils/geometry.js";
 import { createRandom } from "../../utils/random.js";
 
 const {
@@ -286,12 +286,41 @@ export function createHouse(materials) {
   addBox("woodDark", 0.13, 0.022, 0.13, -0.53, 1.238, doorZ + 0.132);
 
   // ---------- 窗 ----------
+  /**
+   * 窗扇两侧的木百叶窗：底板 + 内凹面板 + 上下横档，鼠尾草绿与暖白墙面形成柔和对比。
+   * 局部坐标与 windowParts 一致（原点在窗心、朝 +Z 外凸）。
+   */
+  const addShutters = (w, h, x, y, z, ry = 0) => {
+    const cw = 0.075;
+    const sw = 0.19;
+    const sh = h + cw * 2 - 0.02;
+    const offset = w / 2 + cw + 0.012 + sw / 2;
+    for (const sx of [-1, 1]) {
+      const cx = sx * offset;
+      const parts = [
+        boxAt(sw, sh, 0.028, cx, 0, 0.016),
+        boxAt(sw - 0.075, sh - 0.16, 0.014, cx, 0, 0.036),
+        boxAt(sw, 0.045, 0.018, cx, sh / 2 - 0.11, 0.044),
+        boxAt(sw, 0.045, 0.018, cx, -(sh / 2 - 0.11), 0.044),
+      ];
+      for (const g of parts) {
+        if (ry) g.rotateY(ry);
+        g.translate(x, y, z);
+        add("shutter", g);
+      }
+    }
+  };
   addParts(windowParts(0.62, 0.66), { x: -1.05, y: 1.06, z: halfD });
+  addShutters(0.62, 0.66, -1.05, 1.06, halfD);
   addParts(windowParts(0.62, 0.66), { x: 1.05, y: 1.06, z: halfD });
+  addShutters(0.62, 0.66, 1.05, 1.06, halfD);
   addParts(windowParts(0.58, 0.62), { x: halfW, y: 1.03, z: 0.22, ry: Math.PI / 2 });
+  addShutters(0.58, 0.62, halfW, 1.03, 0.22, Math.PI / 2);
   addParts(windowParts(0.58, 0.62), { x: -halfW, y: 1.03, z: 0.22, ry: -Math.PI / 2 });
+  addShutters(0.58, 0.62, -halfW, 1.03, 0.22, -Math.PI / 2);
   // 背墙窗：环绕到屋后时仍有可读的建筑立面
   addParts(windowParts(0.62, 0.66), { x: 0, y: 1.06, z: -halfD, ry: Math.PI });
+  addShutters(0.62, 0.66, 0, 1.06, -halfD, Math.PI);
 
   // 山墙圆窗（东西两侧，带外圈 / 内圈 / 十字窗格）
   for (const sx of [-1, 1]) {
@@ -313,9 +342,8 @@ export function createHouse(materials) {
     addBox("mullion", 0.02, 0.026, 0.22, sx * (halfW + 0.048), gy, 0);
   }
 
-  // 右侧窗台花箱（紫褐木箱 + 泥土 + 花茎与垂叶）
-  {
-    const planterX = 1.05;
+  // 两扇前窗的窗台花箱（紫褐木箱 + 泥土 + 花茎与垂叶，左右花色不同）
+  const addWindowPlanter = (planterX, seed, blooms) => {
     const planterZ = halfD + 0.175;
     const planterBottom = 0.6625; // 窗台顶面
     addBox("woodDark", 0.78, 0.145, 0.17, planterX, planterBottom + 0.0725, planterZ);
@@ -324,14 +352,7 @@ export function createHouse(materials) {
     for (const sx of [-1, 1]) {
       addBox("woodDark", 0.04, 0.075, 0.12, planterX + sx * 0.28, planterBottom - 0.03, halfD + 0.075);
     }
-    const rng = createRandom(331);
-    const blooms = [
-      { dx: -0.27, key: "flowerPink" },
-      { dx: -0.13, key: "flowerCream" },
-      { dx: 0.0, key: "flowerYellow" },
-      { dx: 0.14, key: "flowerLavender" },
-      { dx: 0.27, key: "flowerPink" },
-    ];
+    const rng = createRandom(seed);
     const soilTop = planterBottom + 0.155;
     for (const b of blooms) {
       const h = rng.range(0.08, 0.13);
@@ -356,6 +377,69 @@ export function createHouse(materials) {
       trail.rotateZ(dx * 2.2);
       trail.translate(planterX + dx, planterBottom + 0.05, planterZ + 0.095);
       add("leafC", trail);
+    }
+  };
+  addWindowPlanter(1.05, 331, [
+    { dx: -0.27, key: "flowerPink" },
+    { dx: -0.13, key: "flowerCream" },
+    { dx: 0.0, key: "flowerYellow" },
+    { dx: 0.14, key: "flowerLavender" },
+    { dx: 0.27, key: "flowerPink" },
+  ]);
+  addWindowPlanter(-1.05, 337, [
+    { dx: -0.26, key: "flowerLavender" },
+    { dx: -0.12, key: "flowerYellow" },
+    { dx: 0.01, key: "flowerCream" },
+    { dx: 0.15, key: "flowerCoral" },
+    { dx: 0.27, key: "flowerCream" },
+  ]);
+
+  // ---------- 檐沟与落水管（前檐，铜色金属） ----------
+  addBox("metal", roofW + 0.02, 0.06, 0.085, 0, 1.262, 1.655);
+  // 落水管沿右前墙角下行，顶部弯头接檐沟
+  addBox("metal", 0.055, 0.055, 0.3, 1.68, 1.255, 1.49);
+  addBox("metal", 0.055, 1.18, 0.055, 1.68, 0.66, halfD + 0.085);
+  addBox("metal", 0.06, 0.05, 0.12, 1.68, 0.06, halfD + 0.13);
+  for (const by of [0.42, 1.0]) {
+    addBox("metal", 0.075, 0.022, 0.07, 1.68, by, halfD + 0.085);
+  }
+
+  // ---------- 东墙前角的攀援藤蔓 ----------
+  {
+    const rng = createRandom(367);
+    const wallX = halfW + 0.045;
+    const ivySpots = [
+      [0.96, 0.2, 0.13], [1.06, 0.27, 0.11], [0.88, 0.34, 0.1], [1.0, 0.43, 0.12],
+      [1.1, 0.5, 0.095], [0.92, 0.58, 0.11], [1.04, 0.64, 0.085], [0.86, 0.72, 0.1],
+      [1.08, 0.8, 0.085], [0.96, 0.88, 0.1], [1.04, 0.96, 0.075], [0.9, 1.04, 0.09],
+      [1.02, 1.14, 0.08], [1.1, 1.24, 0.07], [0.94, 1.32, 0.075], [1.04, 1.42, 0.065],
+      [0.98, 1.52, 0.06], [1.06, 1.6, 0.05], [0.84, 0.28, 0.08], [1.15, 0.38, 0.08],
+    ];
+    const keys = ["leafD", "leafB", "leafD", "leafC", "leafE", "leafB"];
+    ivySpots.forEach(([iz, iy, s], i) => {
+      const g = new THREE.IcosahedronGeometry(1, 0);
+      g.scale(0.022 + s * 0.055, s * rng.range(0.85, 1.15), s * rng.range(0.9, 1.25));
+      g.rotateX(rng.range(-0.5, 0.5));
+      g.rotateZ(rng.range(-0.3, 0.3));
+      g.rotateY(rng.range(-0.4, 0.4));
+      g.translate(wallX + rng.range(0, 0.03), iy, iz + rng.range(-0.035, 0.035));
+      add(keys[i % keys.length], g);
+    });
+    const stems = [
+      {
+        pts: [[halfW + 0.015, 0.16, 0.96], [halfW + 0.022, 0.7, 0.98], [halfW + 0.022, 1.2, 1.03], [halfW + 0.014, 1.64, 1.0]],
+        r: [0.022, 0.018, 0.013, 0.008],
+      },
+      {
+        pts: [[halfW + 0.015, 0.16, 1.06], [halfW + 0.022, 0.78, 1.08], [halfW + 0.022, 1.32, 1.05]],
+        r: [0.018, 0.013, 0.008],
+      },
+    ];
+    for (const stem of stems) {
+      add(
+        "woodDark",
+        createTubeGeometry(stem.pts.map(([x, y, z]) => new THREE.Vector3(x, y, z)), stem.r, 4),
+      );
     }
   }
 

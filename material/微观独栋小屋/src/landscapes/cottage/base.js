@@ -233,6 +233,30 @@ function createEmbeddedRocks() {
       g.setAttribute("color", new THREE.BufferAttribute(colorAttr, 3));
       parts.push(g);
     }
+    // 岩石层：半嵌的大块孤石（打破侧面直边）
+    for (let k = 0; k < 2; k++) {
+      const t = 0.17 + k * 0.62 + rng.range(-0.05, 0.05);
+      const y = rng.range(-1.08, -0.86);
+      const size = rng.range(0.25, 0.33);
+      const g = new THREE.IcosahedronGeometry(1, 0);
+      g.scale(size * rng.range(1.0, 1.35), size * rng.range(0.62, 0.78), size * rng.range(0.42, 0.52));
+      g.rotateX(rng.range(-0.25, 0.25));
+      g.rotateY(Math.atan2(side.nx, side.nz) + rng.range(-0.35, 0.35));
+      g.rotateZ(rng.range(-0.2, 0.2));
+      const px = side.ox + side.dx * t * BASE.size + side.nx * 0.005;
+      const pz = side.oz + side.dz * t * BASE.size + side.nz * 0.005;
+      g.translate(px, y, pz);
+      const c = new THREE.Color(rng.pick(rockPalette)).multiplyScalar(0.9 + rng() * 0.16);
+      const count = g.attributes.position.count;
+      const colorAttr = new Float32Array(count * 3);
+      for (let v = 0; v < count; v++) {
+        colorAttr[v * 3] = c.r;
+        colorAttr[v * 3 + 1] = c.g;
+        colorAttr[v * 3 + 2] = c.b;
+      }
+      g.setAttribute("color", new THREE.BufferAttribute(colorAttr, 3));
+      parts.push(g);
+    }
     // 黏土 / 表土层：较小的碎石
     for (let k = 0; k < 5; k++) {
       const t = 0.1 + (0.8 * (k + 0.5)) / 5 + rng.range(-0.04, 0.04);
