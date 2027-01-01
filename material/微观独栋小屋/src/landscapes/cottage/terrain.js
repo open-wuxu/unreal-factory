@@ -6,10 +6,10 @@ export const BASE = {
   half: 6,
   depth: 1.3,
   layers: [
-    { key: "turf", top: 0, bottom: -0.085, color: 0x93a87d, rows: 1 },
-    { key: "topsoil", top: -0.085, bottom: -0.36, color: 0x7d6049, rows: 1 },
-    { key: "clay", top: -0.36, bottom: -0.72, color: 0xa27e61, rows: 2 },
-    { key: "rock", top: -0.72, bottom: -1.3, color: 0x8b837a, rows: 3 },
+    { key: "turf", top: 0, bottom: -0.085, color: 0x93a87d, accent: 0x7f9869, rows: 1 },
+    { key: "topsoil", top: -0.085, bottom: -0.36, color: 0x7d6049, accent: 0x6a503c, rows: 2 },
+    { key: "clay", top: -0.36, bottom: -0.72, color: 0xa27e61, accent: 0x8f6c53, rows: 3 },
+    { key: "rock", top: -0.72, bottom: -1.3, color: 0x8b837a, accent: 0x6f6a64, rows: 4 },
   ],
 };
 

@@ -1,6 +1,6 @@
 /**
  * 独栋小屋景观的空间布局常量。
- * 坐标约定：X 向东（默认镜头右后方），Z 向南（房屋正面朝向），Y 向上；1 单位 ≈ 沙盘里的 10 cm。
+ * 坐标约定：X 向东（默认镜头右前方），Z 向南（房屋正面朝向），Y 向上；1 单位 ≈ 沙盘里的 10 cm。
  */
 
 export const HOUSE = {
@@ -30,4 +30,30 @@ export const YARD = {
   fencePostSpacing: 0.62,
   flowerBed: { x: -3.15, z: -0.35, width: 1.2, depth: 1.2 },
   table: { x: -3.25, z: 2.85 },
+};
+
+/** 石板小路：从露台台阶前（z≈1.1）蜿蜒到院门外（z≈5.9），dx 相对院门中心线。 */
+export const PATH = {
+  stones: [
+    { dx: 0.0, z: 1.38, r: 0.27, key: "stoneWarm" },
+    { dx: 0.07, z: 1.9, r: 0.24, key: "stone" },
+    { dx: -0.03, z: 2.42, r: 0.27, key: "stoneCool" },
+    { dx: 0.06, z: 2.94, r: 0.23, key: "stone" },
+    { dx: -0.06, z: 3.46, r: 0.27, key: "stoneWarm" },
+    { dx: -0.13, z: 3.98, r: 0.24, key: "stoneCool" },
+    { dx: -0.02, z: 4.5, r: 0.27, key: "stone" },
+    { dx: 0.07, z: 5.02, r: 0.25, key: "stoneWarm" },
+    { dx: 0.0, z: 5.52, r: 0.28, key: "stoneCool" },
+  ],
+};
+
+/** 生活化装饰物的落位（世界 / 局部坐标一致，默认朝向 rotation.y = 0）。 */
+export const DECOR = {
+  firewood: { x: 1.56, z: -0.62 },
+  crate: { x: 1.78, z: 0.18, ry: 0.22 },
+  lamps: [
+    { x: 0.18, z: 4.05 },
+    { x: -2.28, z: 0.62 },
+  ],
+  potFront: { x: -2.15, z: 0.14 },
 };

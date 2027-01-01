@@ -105,8 +105,8 @@ export class CottageLandscape extends LandscapeBase {
     if (Math.abs(x - HOUSE.x) <= HOUSE.deckWidth / 2 && z >= deckZMin && z <= deckZMax + 0.05) {
       return "wood";
     }
-    // 石板小路：院门到房屋前
-    if (Math.abs(x - YARD.gateX) <= 0.44 && z >= deckZMax && z <= 5.9) {
+    // 石板小路：院门到房屋前（范围与石板实际铺装宽度一致）
+    if (Math.abs(x - YARD.gateX) <= 0.5 && z >= deckZMax && z <= 5.85) {
       return "stone";
     }
     // 花坛
