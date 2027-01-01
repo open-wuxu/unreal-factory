@@ -302,7 +302,7 @@ AAC 48 kHz 立体声），`deliverables/yishu-liujin-1080p60-silent.mp4` 是无�
 surface / effects / controls` 快照；UI 只读此状态。`weather` 带 `dataSource / updatedAt / isRealData / fallbackReason`；
 `hydrology` 带 `units` 与 `balance`。时间跳转、城市 / 场景预设、景观切换、朝向变化都按规则重置水文（`resetReason`）。
 
-验收：`npm run verify:scene`（现为 58 项，配合 `npm run dev -- --port 5188 --strictPort`，或
+验收：`npm run verify:scene`（现为 60 项，配合 `npm run dev -- --port 5188 --strictPort`，或
 `node scripts/verify-scene.mjs --file ./微观独栋小屋.html`）；`npm run build:single` 生成可双击单文件
 `微观独栋小屋.html`（根目录与 `dist/` 各一份）。调试入口 `window.__app`（兼容 `window.__cottage`）。
 `deliverables/` 被根 `.gitignore` 忽略。

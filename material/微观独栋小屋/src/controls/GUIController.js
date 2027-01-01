@@ -515,6 +515,7 @@ export class GUIController {
     this.panel.querySelectorAll("[data-tab-panel]").forEach((panel) => {
       panel.classList.toggle("is-active", panel.dataset.tabPanel === tabId);
     });
+    this.updateInsets();
   }
 
   _setValue(el, value) {
@@ -778,6 +779,8 @@ export class GUIController {
       cameraAzimuth: cameraViewAzimuth(this.camera.camera, this.camera.target),
     });
     this.dashboard.update(state);
+    // 仪表盘内容换行 / 指南针显隐 / 面板标签切换都会改变悬浮层尺寸，重新选择无遮挡安全区
+    this.updateInsets();
   }
 
   /** 主循环每帧调用：按 ~5Hz 刷新连续变化的状态文本与指示器。 */
@@ -814,23 +817,124 @@ export class GUIController {
     this.updateInsets();
   }
 
+  /** 读取一个悬浮图层的可见矩形；useLayoutBox=true 时忽略 CSS transform（面板展开动画）。 */
+  _measureOverlay(target, useLayoutBox = false) {
+    const el = typeof target === "string" ? document.querySelector(target) : target;
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.02) return null;
+    if (useLayoutBox) {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (!w || !h) return null;
+      return { left: el.offsetLeft, top: el.offsetTop, right: el.offsetLeft + w, bottom: el.offsetTop + h };
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return null;
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
+  /**
+   * 相机安全区：在所有可见悬浮图层（品牌 / 仪表盘 / 指南针 / 提示条 / 面板开关 / 控制面板）
+   * 之外寻找一个不与之相交的矩形区域，并选择能让当前景观显示最大（scale 最小）的候选，
+   * 让沙盘始终居中在真正无遮挡的区域，避免被仪表盘或面板压住。
+   */
+  _computeCameraInsets() {
+    const W = Math.max(1, window.innerWidth);
+    const H = Math.max(1, window.innerHeight);
+    const gap = this.isMobile() ? 10 : 14;
+
+    const stack = this._measureOverlay(".hud-left");
+    const compass = this._measureOverlay("#compass");
+    const hint = this._measureOverlay(".hint");
+    const toggle = this._measureOverlay(".panel-toggle");
+    const panel = this.panelOpen ? this._measureOverlay(this.panel, true) : null;
+    const bottomSheet = panel ? panel.right - panel.left >= W * 0.9 : false;
+    const overlays = [stack, compass, hint, toggle, panel].filter(Boolean);
+
+    const leftSet = new Set([0]);
+    if (stack) leftSet.add(stack.right + gap);
+    if (compass) leftSet.add(compass.right + gap);
+    if (stack && compass) leftSet.add(Math.max(stack.right, compass.right) + gap);
+
+    const topSet = new Set([0]);
+    if (stack) topSet.add(stack.bottom + gap);
+    if (toggle) topSet.add(toggle.bottom + gap);
+    if (stack && toggle) topSet.add(Math.max(stack.bottom, toggle.bottom) + gap);
+
+    const rightSet = new Set([0]);
+    if (panel && !bottomSheet) rightSet.add(W - panel.left + gap);
+    if (toggle) rightSet.add(W - toggle.left + gap);
+
+    const bottomSet = new Set([0]);
+    if (hint) bottomSet.add(H - hint.top + gap);
+    if (compass) bottomSet.add(H - compass.top + gap);
+    if (panel && bottomSheet) bottomSet.add(H - panel.top + gap);
+
+    const fitW = Math.max(1, this.camera.fitWidth || 1);
+    const fitH = Math.max(1, this.camera.fitHeight || 1);
+    let best = null;
+    for (const left of leftSet) {
+      for (const right of rightSet) {
+        for (const top of topSet) {
+          for (const bottom of bottomSet) {
+            const safeW = W - left - right;
+            const safeH = H - top - bottom;
+            if (safeW < 160 || safeH < 140) continue;
+            const safe = { left, top, right: W - right, bottom: H - bottom };
+            let blocked = false;
+            for (const r of overlays) {
+              if (safe.left < r.right - 0.5 && safe.right > r.left + 0.5 && safe.top < r.bottom - 0.5 && safe.bottom > r.top + 0.5) {
+                blocked = true;
+                break;
+              }
+            }
+            if (blocked) continue;
+            const scale = Math.max(fitW / safeW, fitH / safeH);
+            const area = safeW * safeH;
+            if (!best || scale < best.scale - 1e-9 || (Math.abs(scale - best.scale) <= 1e-9 && area > best.area)) {
+              best = { left, right, top, bottom, scale, area };
+            }
+          }
+        }
+      }
+    }
+
+    if (!best) {
+      const fallback = { left: 0, right: 0, top: 0, bottom: 0 };
+      if (panel) {
+        if (bottomSheet) fallback.bottom = Math.min(H * 0.56, Math.max(0, H - panel.top + gap));
+        else fallback.right = Math.min(W * 0.45, Math.max(0, W - panel.left + gap));
+      }
+      return fallback;
+    }
+    return {
+      left: Math.round(best.left),
+      right: Math.round(best.right),
+      top: Math.round(best.top),
+      bottom: Math.round(best.bottom),
+    };
+  }
+
   updateInsets() {
     if (this.uiHidden) {
+      this._insetSignature = "";
       this.camera.setInsets({});
       return;
     }
-    const W = window.innerWidth;
-    const H = window.innerHeight;
-    const insets = { left: 0, right: 0, top: 0, bottom: 0 };
-    if (this.panelOpen) {
-      const left = this.panel.offsetLeft;
-      const top = this.panel.offsetTop;
-      if (this.isMobile()) {
-        insets.bottom = Math.min(H * 0.56, Math.max(0, H - top + 8));
-      } else {
-        insets.right = Math.min(W * 0.45, Math.max(0, W - left + 12));
-      }
-    }
+    const insets = this._computeCameraInsets();
+    const signature = [
+      window.innerWidth,
+      window.innerHeight,
+      Math.round(this.camera.fitWidth || 0),
+      Math.round(this.camera.fitHeight || 0),
+      insets.left,
+      insets.right,
+      insets.top,
+      insets.bottom,
+    ].join("|");
+    if (signature === this._insetSignature) return;
+    this._insetSignature = signature;
     this.camera.setInsets(insets);
   }
 

@@ -74,7 +74,10 @@ function init() {
   });
 
   sceneManager.bind({ environmentManager, cameraController });
-  environmentManager.onFramingDirty = () => sceneManager.refreshFraming();
+  environmentManager.onFramingDirty = () => {
+    sceneManager.refreshFraming();
+    gui?.updateInsets();
+  };
 
   function switchLandscape(id) {
     return sceneManager.mountLandscape(id);

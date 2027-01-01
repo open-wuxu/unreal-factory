@@ -126,12 +126,14 @@ async function measureFit(page) {
     const H = window.innerHeight;
     const panel = document.getElementById("environment-panel");
     const panelOpen = panel.classList.contains("is-open") && !document.body.classList.contains("ui-hidden");
-    const mobile = W < 900;
-    const safe = { left: 0, top: 0, right: W, bottom: H };
-    if (panelOpen) {
-      if (mobile) safe.bottom = panel.offsetTop;
-      else safe.right = panel.offsetLeft;
-    }
+    const insets = app.cameraController.getState().insets;
+    // 相机真正使用的无遮挡安全区（已排除品牌 / 仪表盘 / 指南针 / 提示条 / 面板开关 / 控制面板）
+    const safe = {
+      left: insets.left,
+      top: insets.top,
+      right: W - insets.right,
+      bottom: H - insets.bottom,
+    };
     return {
       px: {
         left: ((minX + 1) / 2) * W,
@@ -143,7 +145,7 @@ async function measureFit(page) {
       W,
       H,
       panelOpen,
-      insets: app.cameraController.getState().insets,
+      insets,
     };
   });
 }
@@ -405,16 +407,66 @@ check(
 );
 
 const fitOpen = await measureFit(page);
-check("面板展开时沙盘完整入画且不遮挡", fitsInSafe(fitOpen, 6), fitReport(fitOpen));
+const openOverlays = await measureOverlays(page);
+const overlapsInSet = (box, overlays) =>
+  overlays.filter(
+    (o) =>
+      o?.visible &&
+      box.left < o.right &&
+      box.right > o.left &&
+      box.top < o.bottom &&
+      box.bottom > o.top,
+  );
+const openFitHits = overlapsInSet(fitOpen.px, openOverlays.boxes ? Object.values(openOverlays.boxes) : []);
+check(
+  "面板展开时沙盘完整落在无遮挡安全区且不接触任何悬浮图层",
+  fitsInSafe(fitOpen, 6) && openFitHits.length === 0,
+  JSON.stringify({ fit: fitReport(fitOpen), overlayHits: openFitHits.length }),
+);
 const safeCenterOpen = (fitOpen.px.left + fitOpen.px.right) / 2;
 const targetCenterOpen = (fitOpen.safe.left + fitOpen.safe.right) / 2;
-const verticalCenter = (fitOpen.px.top + fitOpen.px.bottom) / 2;
+const safeCenterOpenY = (fitOpen.px.top + fitOpen.px.bottom) / 2;
+const targetCenterOpenY = (fitOpen.safe.top + fitOpen.safe.bottom) / 2;
 check(
-  "默认取景在安全区内居中",
-  Math.abs(safeCenterOpen - targetCenterOpen) < 24 && Math.abs(verticalCenter - fitOpen.H / 2) < 24,
-  `cx=${safeCenterOpen.toFixed(0)} vs ${targetCenterOpen.toFixed(0)}, cy=${verticalCenter.toFixed(0)} vs ${fitOpen.H / 2}`,
+  "默认取景在无遮挡安全区内水平垂直居中",
+  Math.abs(safeCenterOpen - targetCenterOpen) < 24 && Math.abs(safeCenterOpenY - targetCenterOpenY) < 24,
+  `cx=${safeCenterOpen.toFixed(0)} vs ${targetCenterOpen.toFixed(0)}, cy=${safeCenterOpenY.toFixed(0)} vs ${targetCenterOpenY.toFixed(0)}`,
 );
 await shot(page, "01-default-winter-morning.png");
+
+// 自动环绕的任意朝向下都保持在安全区内（取景按一周最大视幅计算）
+const rotationFit = await page.evaluate(() => {
+  const app = window.__app;
+  const ctrl = app.cameraController;
+  const cam = ctrl.camera;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const safe = ctrl.getState().insets;
+  const safeRect = { left: safe.left, top: safe.top, right: W - safe.right, bottom: H - safe.bottom };
+  const samples = app.sceneManager.getLandscape().getFitSamples(2500);
+  const results = [];
+  for (const az of [45, 135, 225, 315]) {
+    ctrl.setView(az, 54.7356, 1);
+    cam.updateMatrixWorld();
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const p of samples) {
+      const v = p.clone().project(cam);
+      const x = ((v.x + 1) / 2) * W;
+      const y = ((1 - v.y) / 2) * H;
+      left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    const ok = left >= safeRect.left - 2 && right <= safeRect.right + 2 && top >= safeRect.top - 2 && bottom <= safeRect.bottom + 2;
+    results.push({ az, ok, box: [left, top, right, bottom].map((n) => Math.round(n)) });
+  }
+  ctrl.setView(45, 54.7356, 1);
+  ctrl.reset(false);
+  return { results, safeRect };
+});
+check(
+  "自动环绕四个正交方位下沙盘均位于无遮挡安全区内",
+  rotationFit.results.every((r) => r.ok),
+  JSON.stringify(rotationFit),
+);
 
 await page.click('[data-action="toggle-panel"]');
 await page.waitForTimeout(350);
@@ -425,10 +477,23 @@ const closedState = await page.evaluate(() => ({
 }));
 const closedCenterX = (fitClosed.px.left + fitClosed.px.right) / 2;
 const openCenterX = (fitOpen.px.left + fitOpen.px.right) / 2;
+const closedCenterErrX = Math.abs(closedCenterX - (fitClosed.safe.left + fitClosed.safe.right) / 2);
+const closedCenterErrY = Math.abs(
+  (fitClosed.px.top + fitClosed.px.bottom) / 2 - (fitClosed.safe.top + fitClosed.safe.bottom) / 2,
+);
 check(
-  "收起面板后沙盘回到整屏居中且完整入画",
-  !closedState.open && closedState.insets.right === 0 && fitsInSafe(fitClosed, 6) && closedCenterX > openCenterX + 40,
-  `cxOpen=${openCenterX.toFixed(0)}, cxClosed=${closedCenterX.toFixed(0)}`,
+  "收起面板后沙盘重新居中到更大的无遮挡区域且完整入画",
+  !closedState.open &&
+    fitsInSafe(fitClosed, 6) &&
+    closedCenterErrX < 24 &&
+    closedCenterErrY < 24 &&
+    closedCenterX > openCenterX + 40,
+  JSON.stringify({
+    cxOpen: Math.round(openCenterX),
+    cxClosed: Math.round(closedCenterX),
+    centerErr: [Math.round(closedCenterErrX), Math.round(closedCenterErrY)],
+    insets: closedState.insets,
+  }),
 );
 await page.click('[data-action="toggle-panel"]');
 await page.waitForTimeout(250);
@@ -1921,12 +1986,22 @@ for (const [name, scenario, preset, ff, dateTime] of extraShots) {
 const compact = await openPage({ viewport: { width: 469, height: 692 }, deviceScaleFactor: 2 });
 await compact.page.waitForTimeout(250);
 const compactOverlays = await measureOverlays(compact.page);
+const compactFit = await measureFit(compact.page);
 await shot(compact.page, "18-layout-compact-469x692.png");
 
 const shortDesk = await openPage({ viewport: { width: 900, height: 700 } });
 await shortDesk.page.waitForTimeout(250);
 const shortOverlays = await measureOverlays(shortDesk.page);
+const shortFit = await measureFit(shortDesk.page);
 await shot(shortDesk.page, "19-layout-desktop-900x700.png");
+const centeredInSafe = (fit, tolerance = 24) => {
+  const cx = (fit.px.left + fit.px.right) / 2;
+  const cy = (fit.px.top + fit.px.bottom) / 2;
+  return (
+    Math.abs(cx - (fit.safe.left + fit.safe.right) / 2) < tolerance &&
+    Math.abs(cy - (fit.safe.top + fit.safe.bottom) / 2) < tolerance
+  );
+};
 
 check(
   "悬浮 UI 无重叠：品牌 / 仪表盘 / 指南针 / 提示 / 面板在窄屏与矮屏下互不遮挡",
@@ -1945,6 +2020,14 @@ check(
     compact: { overlaps: compactOverlays.overlaps, gapBrandDashboard: compactOverlays.gapBrandDashboard, boxes: compactOverlays.boxes },
     shortDesktop: { overlaps: shortOverlays.overlaps, hintVisible: shortOverlays.boxes.hint?.visible, boxes: shortOverlays.boxes },
   }),
+);
+check(
+  "窄屏与矮屏下沙盘居中于无遮挡安全区、不被仪表盘 / 指南针 / 面板覆盖",
+  fitsInSafe(compactFit, 6) &&
+    centeredInSafe(compactFit) &&
+    fitsInSafe(shortFit, 6) &&
+    centeredInSafe(shortFit),
+  JSON.stringify({ compact: fitReport(compactFit), shortDesktop: fitReport(shortFit) }),
 );
 check(
   "窄屏 / 矮屏页面无控制台错误",
