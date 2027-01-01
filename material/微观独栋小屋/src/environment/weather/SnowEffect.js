@@ -60,8 +60,9 @@ void main() {
 `;
 
 /**
- * 雪效果：GPU 点精灵雪花（固定粒子池循环复用，随风漂移与摆动），
- * 并通过 surfaceRegistry 驱动通用积雪材质与积雪积累程度（0~1）。
+ * 雪效果（视觉层）：GPU 点精灵雪花（固定粒子池循环复用，随风漂移与摆动）。
+ * 降雪强度来自 WeatherSystem 的降水强度与降水类型；
+ * 积雪累积 / 融化由 HydrologySystem 计算，通过 SurfaceResponse 驱动通用材质。
  * 粒子生成范围完全来自景观包围盒与地面高度。
  */
 export class SnowEffect extends WeatherEffect {
@@ -136,11 +137,10 @@ export class SnowEffect extends WeatherEffect {
   update(dt, context = this.context) {
     this.context = context;
     const active = this.enabled;
-    const intensity = active ? context.weather.snowIntensity : 0;
-    const accumulation = active ? context.weather.snowAccumulation : 0;
-    context.surfaces.setSnow(accumulation);
+    const eff = context.weather;
+    const intensity = active ? eff.snowIntensity ?? 0 : 0;
 
-    if (intensity <= 0.003 && accumulation <= 0.001) {
+    if (intensity <= 0.003) {
       if (!this.idle) {
         this.idle = true;
         this.flakes.visible = false;
@@ -149,37 +149,32 @@ export class SnowEffect extends WeatherEffect {
     }
     this.idle = false;
 
-    if (intensity > 0.004) {
-      const bounds = context.bounds;
-      const ground = context.ground;
-      const wind = context.windField;
-      const u = this.uniforms;
-      this.flakes.visible = true;
-      u.uTime.value = context.time;
-      u.uIntensity.value = intensity;
-      u.uFallSpeed.value = 1.05 * context.weather.snowFallSpeed;
-      u.uSizeScale.value = context.weather.snowFlakeSize;
-      u.uOpacity.value = 0.72 + 0.24 * Math.min(1, intensity + 0.2);
-      u.uWind.value.set(wind.x * 1.8, wind.z * 1.8);
-      // 雪花体积自动取自景观包围盒：水平内收 12%，顶部略低于最高树冠，集中在沙盘上空
-      const insetX = (bounds.max.x - bounds.min.x) * 0.12;
-      const insetZ = (bounds.max.z - bounds.min.z) * 0.12;
-      const top = ground.y + (bounds.max.y - ground.y) * 0.88;
-      u.uMin.value.set(bounds.min.x + insetX, ground.y + 0.02, bounds.min.z + insetZ);
-      u.uMax.value.set(bounds.max.x - insetX, top, bounds.max.z - insetZ);
-      const worldHeight = (context.camera.top - context.camera.bottom) / context.camera.zoom;
-      u.uPixelsPerUnit.value = context.renderer.domElement.height / Math.max(worldHeight, 0.001);
-    } else {
-      this.flakes.visible = false;
-    }
+    const bounds = context.bounds;
+    const ground = context.ground;
+    const wind = context.windField;
+    const u = this.uniforms;
+    this.flakes.visible = true;
+    u.uTime.value = context.time;
+    u.uIntensity.value = Math.min(1, intensity);
+    u.uFallSpeed.value = 1.05 * (eff.snowFallSpeed ?? 1);
+    u.uSizeScale.value = eff.snowFlakeSize ?? 1;
+    u.uOpacity.value = 0.72 + 0.24 * Math.min(1, intensity + 0.2);
+    u.uWind.value.set(wind.x * 1.8, wind.z * 1.8);
+    const insetX = (bounds.max.x - bounds.min.x) * 0.12;
+    const insetZ = (bounds.max.z - bounds.min.z) * 0.12;
+    const top = ground.y + (bounds.max.y - ground.y) * 0.88;
+    u.uMin.value.set(bounds.min.x + insetX, ground.y + 0.02, bounds.min.z + insetZ);
+    u.uMax.value.set(bounds.max.x - insetX, top, bounds.max.z - insetZ);
+    const worldHeight = (context.camera.top - context.camera.bottom) / context.camera.zoom;
+    u.uPixelsPerUnit.value = context.renderer.domElement.height / Math.max(worldHeight, 0.001);
   }
 
   setParams() {}
 
   disable() {
     this.enabled = false;
-    this.context?.surfaces.setSnow(0);
     this.idle = false;
+    if (this.flakes) this.flakes.visible = false;
   }
 
   enable() {

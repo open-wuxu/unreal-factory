@@ -1,10 +1,13 @@
-# 微观独栋小屋 · 微缩景观与动态天气展示系统
+# 微观独栋小屋 · 地理环境驱动的微缩景观模拟系统
 
-一套模块化、可扩展的 Three.js 3D 微缩景观与动态天气展示系统。
-第一期以 Low Poly 独栋小屋微缩庭院作为示例景观，景观模型、光照系统、天气系统、
-通用表面材质与相机控制完全解耦：替换景观后可复用全部光照、天气与相机能力。
+一套轻量级、模块化、地理环境驱动的 Three.js 3D 微缩景观模拟系统。
+第一期以 Low Poly 独栋小屋微缩庭院作为示例景观，能够根据真实地理位置、景观朝向、日期、时间、
+节气、气候、气象与水文条件，动态推导并展示光照、天气、地表与水文变化。
 
-需求提示词见 [`prompt/微缩景观引擎/微缩场景引擎.md`](../../prompt/微缩景观引擎/微缩场景引擎.md)。
+景观模型与环境系统完全解耦；地理、时间、天文、气候、气象、水文各自独立，通过统一环境状态驱动视觉表现。
+
+需求提示词见 [`prompt/微缩景观引擎/气象引擎升级.md`](../../prompt/微缩景观引擎/气象引擎升级.md)
+（第一期基础能力见 [`prompt/微缩景观引擎/微缩场景引擎.md`](../../prompt/微缩景观引擎/微缩场景引擎.md)）。
 
 ## 快速开始
 
@@ -17,198 +20,460 @@ npm run build:single   # 构建并内联为单文件 HTML（根目录与 dist/ �
 npm run preview
 ```
 
-- **单文件 HTML（可离线双击打开）**：[`微观独栋小屋.html`](./微观独栋小屋.html)
-  已内联 Three.js 与全部场景代码，无需服务器或网络；`dist/微观独栋小屋.html` 为同一份产物。
+- **单文件 HTML（可离线双击打开）**：[`微观独栋小屋.html`](./微观独栋小屋.html)，
+  `dist/微观独栋小屋.html` 为同一份产物。
 - 环境要求：Node.js ≥ 20.19、支持 WebGL 2 的桌面浏览器；唯一运行时依赖是 `three@0.186.0`。
-- 无外部模型 / 贴图 / 素材：几何体、材质、落影贴图、雨雪粒子与面板全部程序化生成。
+- 无外部模型 / 图片 / 字体 / 音乐：几何、材质、落影贴图、粒子、雾贴图全部程序化生成。
 
 ## 功能一览
 
 | 范畴 | 能力 |
 | --- | --- |
-| 景观 | 独栋小屋（米白墙、深棕双坡屋顶、木门窗、烟囱、木露台、窗台花箱）、木围栏与院门、石板路、木桌椅、花坛、三棵高低错落的树、灌木 / 石块 / 草丛 / 野花、分层泥土与岩石的方形底座 |
-| 光照 | 日光（清晨 / 正午 / 黄昏）与月光两套模式；可调强度、高度角、方位角、色温（K）、阴影强度；日光↔月光平滑过渡；夜间窗玻璃、壁灯与门廊暖光由统一接口 `setInteriorLightLevel(level)` 驱动 |
-| 风 | 风向 / 风速 / 阵风；平滑阵风场同时驱动树木整体轻摆、单株花卉摇曳、实例化草丛倾斜，并在风力 ≥ 0.34 时飘出少量树叶粒子 |
-| 雨 | GPU 雨丝（800 滴循环粒子池，受重力与共享风场影响、随雨强连续增减）、地面飞溅涟漪（InstancedMesh）、地表与屋顶湿润（粗糙度与底色变化）、少量水洼与涟漪 |
-| 雪 | GPU 点精灵雪花（680 片，随风漂移与摆动）、雪量 / 雪花大小 / 下落速度 / 积雪程度（0~1）可调；通用材质按法线与地面高度在朝上表面与贴地低矮物体上积雪 |
-| 霜冻 | 通过通用材质混合在朝上 / 斜向表面形成轻薄泛白与冷色调，强度 0~1 可调，不改变任何几何结构 |
-| 晴朗 | 关闭降雨 / 降雪 / 霜冻后湿润、积雪、霜冻平滑消退至 0，粒子停止渲染，原始材质完整恢复；可保留微风 |
-| 环境预设 | 夏日午后、春日细雨、秋日黄昏、冬日晨霜、月夜飘雪、深夜风雨；光照与天气可自由组合（日光+雨、日光+雪、月光+霜冻等） |
-| 相机 | OrthographicCamera 45° 等距俯视；OrbitControls 旋转 / 缩放；自动缓慢环绕（约 80 s 一圈，拖拽后延迟恢复）；重置视角；按景观包围盒与真实顶点采样自动取景；面板展开时自动避让到安全区；最小缩放保证完整入画 |
-| 控制面板 | 自定义 HTML 面板：景观选择、快捷预设、日光 / 月光与时段预设、光照滑块、风 / 雨 / 雪 / 霜开关与参数（含积雪程度、雪花大小、下落速度）、转晴、自动环绕、重置视角；桌面右上停靠，移动端底部抽屉，可收起不遮挡主体；`?ui=0` 隐藏全部界面 |
-| 性能 | 单主阴影光（PCFShadowMap 2048²）、统一 `requestAnimationFrame` + deltaTime、固定粒子池复用、天气关闭即隐藏/停止相关计算、共享材质与几何体合并 |
+| 景观 | 独栋小屋、双坡屋顶、烟囱、木露台、围栏院门、石板小路、桌椅、花坛、三棵树、灌木 / 石块 / 草丛 / 野花、分层底座；支持绕 Y 轴旋转景观朝向，不改变真实太阳方位 |
+| 地理 | 纬度 −90°~90°、经度 −180°~180°、海拔、景观朝向 0~360°、IANA 时区、坡度 / 坡向、地表类型、8 种气候区域；城市预设（天津 / 东京 / 海南 / 哈尔滨 / 拉萨 / 新加坡 / 悉尼 + 伦敦 / 罗马 / 特罗姆瑟 / 乌鲁木齐） |
+| 时间 | 年月日时分秒、本地时区换算（含夏令时）、日期 / 时间 / 当日进度条、暂停继续、±1 小时步进、1× / 10× / 60× / 3600× 倍速、实时同步；模拟时间与渲染帧率解耦 |
+| 天文 | NOAA 太阳位置（高度角 / 方位角 / 赤纬 / 时角 / 日出日落 / 正午高度 / 白昼时长 / 极昼极夜 / 三级晨昏蒙影）；近似月球轨道（高度角 / 方位角 / 月相 / 照明比例 / 月出月落）；昼夜阶段（黎明 / 日出 / 清晨 / 正午 / 午后 / 日落 / 黄昏 / 蓝调时刻 / 夜晚 / 白夜） |
+| 节气 | 完整二十四节气，按太阳视黄经每 15° 精确求解（非固定日期），显示当前 / 上一 / 下一节气、距下一节气时间、进度、太阳黄经与南北半球季节 |
+| 气候 | 8 个气候型参数表（温带大陆性 / 温带季风 / 亚热带季风 / 热带 / 高原 / 地中海 / 寒带 / 温带海洋性）；年均温、季节振幅、昼夜温差、湿度、降水月分布、风速、云量、积雪倾向；海拔递减率 6.5 °C/km；支持配置覆盖 |
+| 气象 | 11 项参数（气温、地表温度、湿度、气压、风速、风向、阵风、云量、降水强度、降水类型、能见度）；自动模拟（气候平均态 + 确定性随机种子）/ 手动覆盖 / 真实数据接口（不可用或过期时明确回退模拟并显示来源与更新时间） |
+| 太阳 / 月亮光照 | 根据太阳高度 / 方位、月亮高度 / 方位 / 月相、云量、降水、能见度动态推导方向光、色温、半球光、背景、曝光与室内灯光；太阳或月亮低于地平线时方向光强度为 0；仍提供手动光照预设用于艺术调试 |
+| 风 | 统一共享风场（m/s 风速 + 气象来向风向 + 阵风波动），同时驱动树木 / 花卉 / 草丛、雨丝倾斜、雪花漂移、水洼涟漪与水文蒸发 |
+| 雨 | 0~80 mm/h 连续控制 GPU 雨丝（800 滴粒子池）、地面飞溅、水洼涟漪、地表湿润、径流与积水；雨停后随温度 / 湿度 / 日照 / 风 / 渗透逐渐蒸发 |
+| 雪 | 点精灵雪花（680 片）、随风漂移；降雪逐渐形成地表 / 屋顶 / 植被积雪（非瞬间覆盖）；SWE 与覆盖率随时间连续累积、升温融化并产生地表水 |
+| 霜 / 露 | 由空气温度、地表温度、湿度与露点估算：低温高湿形成薄霜（薄层泛白，区别于积雪），暖地表高湿形成凝露（细微高光） |
+| 雾 | 由能见度、湿度、露点差与风速估算；`scene.fog` 轻微衰减（密度封顶不遮住模型）+ 景观范围内低位薄雾精灵随共享风场漂移 |
+| 水文 | 24×24 网格水量平衡（固定 1 模拟秒步长）：降水输入 → 截留 → 下渗 → 洼蓄 / 积水 → 最陡下降（D8）径流 → 蒸发；屋顶作为独立集水顶面经屋檐锚点排水；低洼汇水点蓄满溢流；积雪 / 融雪进入水量平衡；实时诊断闭合误差 |
+| 地表材质 | 43 个包装材质 / 97 个网格：湿润变深降粗糙度、凝露高光、积雪朝上覆盖、薄霜、植被季节色；能力按原始材质 + 能力组合独立包装，支持 `restore()` 完整还原 |
+| 控制面板 | 六分页（场景 / 地理 / 时间 / 天气 / 水文 / 视角）：典型场景预设、环境过程演示、城市与地理输入、日期时间与节气、气象来源与滑块、水文与水量平衡、光照覆盖与视图开关 |
+| 场景外围 | 真北朝上指南针（景观朝向箭头、太阳 / 月亮方位标记、相机视线扇形）、环境仪表盘（位置 / 节气 / 天文 / 天气 / 水文摘要）、可显示太阳轨迹与水文调试网格 |
+| 性能 | 单主方向光 + PCFShadowMap 2048²、固定粒子池、`InstancedMesh`、几何合并、共享材质；3600× 降雨场景下无头 Chrome 约 58 fps、约 2.5 万三角形 / 266 draw calls |
 
 ## 交互
 
 | 操作 | 功能 |
 | --- | --- |
-| 左键拖拽 | 绕景观旋转 |
-| 滚轮 | 缩放（最小缩放保持完整入画） |
-| 双击画面 / `R` / 面板「重置视角」 | 缓动回到默认 45° 等距视角 |
-| 面板「自动环绕」 / `Space` | 开关自动环绕 |
-| 右上「环境参数」按钮 | 展开 / 收起控制面板（面板展开时相机自动把沙盘居中原先未遮挡的区域） |
-| 面板「转晴」 | 关闭降雨、降雪、霜冻，保留风力 |
+| 左键拖拽 / 滚轮 / 双击 | 旋转 / 缩放 / 复位正交等距视角 |
+| `Space` / `R` | 切换自动环绕 / 重置视角 |
+| 右上「环境参数」 | 展开 / 收起控制面板（展开时相机自动把沙盘居中到未遮挡区域；移动端底部抽屉展开时悬浮图层自动让位） |
+| 面板「场景」 | 8 个典型场景预设（只组合地理 + 时间）+ 6 个环境过程演示（按现实秒数自动推进，可停止） |
+| 面板「地理」 | 城市、经纬度、海拔、时区、气候区域、地表类型、坡度 / 坡向输入与景观朝向滑块 |
+| 面板「时间」 | 日期 / 时间 / 当日进度、±1h、暂停、倍速、实时同步、节气跳转与天文信息 |
+| 面板「天气」 | 自动 / 手动、离线 / 真实数据、10 个天气条件预设、10 项气象滑块与降水类型 |
+| 面板「水文」 | 湿润 / 土壤 / 积水 / 积雪 / 霜 / 露 / 累计量 / 蓄水与水量平衡诊断；可重置水文 |
+| 面板「视角」 | 景观选择、自动环绕、重置视角、指南针 / 太阳轨迹 / 水文调试层开关、手动光照预设与滑块 |
+| `?ui=0` | 隐藏全部界面，用于干净截图 |
 
-## 环境配置
+## 典型场景预设
 
-所有效果由统一配置对象驱动，可在运行时通过 `EnvironmentManager` 修改并平滑过渡，无需重建景观：
+| 预设 | 地理 | 时间 | 说明 |
+| --- | --- | --- | --- |
+| 天津 · 夏至 · 正午 | 天津 | 2027-06-22 12:00 | 夏至后正午，太阳高度约 74° |
+| 天津 · 冬至 · 清晨 | 天津 | 2027-12-23 07:40 | 冬至后清晨低角度暖阳 |
+| 东京 · 春分 · 日落 | 东京 | 2027-03-21 17:55 | 春分日落前后，蓝调时刻与暖灯 |
+| 海南 · 大暑 · 午后 | 三亚 | 2027-07-23 15:00 | 低纬高太阳高度角 |
+| 哈尔滨 · 大雪 · 深夜 | 哈尔滨 | 2027-12-07 23:00 | 高纬冬夜与月光 |
+| 拉萨 · 秋分 · 黄昏 | 拉萨 | 2027-09-23 20:00 | 高原稀薄大气与暮色 |
+| 新加坡 · 夏至 · 午后 | 新加坡 | 2027-06-22 15:00 | 赤道附近昼长变化极小 |
+| 悉尼 · 一月 · 清晨 | 悉尼 | 2027-01-15 07:00 | 南半球盛夏清晨 |
+
+> 预设只负责地理与时间；天气由「天气」分页的天气条件预设（晴朗微风 / 多云 / 春日细雨 / 夏日阵雨 /
+> 暴风雨 / 降雪 / 暴雪 / 清晨薄雾 / 晴冷霜夜 / 雨夹雪）或手动滑块独立配置，不绑定城市。
+> 环境过程演示：从清晨到深夜、从晴朗到降雨、从降雨到雨后放晴、从降雪到积雪融化、
+> 从夜间降温到清晨结霜、从春分到冬至的日照变化。
+
+## 坐标与角度约定
+
+- **世界坐标**：X 轴向东，Z 轴向南（真实正北 = 世界 −Z），Y 轴向上；1 世界单位 ≈ 1 米。
+- **方位角**：天文方位角、气候风向、景观朝向统一为**真北 0°，顺时针增加**（0° 北 / 90° 东 / 180° 南 / 270° 西）。
+- **景观朝向 `orientation`**：景观正面（局部 +Z）所指方位角；`group.rotation.y = π − orientation`。
+  默认 180°（坐北朝南）。旋转景观只旋转景观组，世界坐标中的太阳 / 月亮方位与光源方向保持不变。
+- **气象风向 `windDirection`**：气象学“来向”。风从 90°（东）吹向 270°（西）时，世界流向向量 x < 0。
+  视觉风场与雨丝 / 雪花 / 水洼涟漪共用 `WeatherEffects.windField`。
+- **手动光照方位角**（仅「视角 → 光照（艺术调试）」）：沿用旧约定“从 +X 起朝 +Z”，内部 +90° 换算为真北方位；
+  面板显示时已换算回真北角度。
+
+## 模拟原理
+
+### 1. 时间与分层更新
+
+`SimulationClock` 显式区分现实时间（秒）、模拟时间（现实时间 × 倍速）与渲染帧计数，不把渲染帧率与模拟时间绑定。
+每帧最多执行 `maxSubsteps = 120` 个固定步长（1 模拟秒），超出时同步压低本帧模拟时间，保证时间显示、天文、气象、
+水文一致（极端低帧率下模拟倍速略低于标称值）。
+
+- 每帧：天文状态、光照平滑、表面视觉过渡、天气粒子、太阳轨迹、相机。
+- 固定 1 模拟秒：`WeatherSystem.update` 与 `HydrologySystem.step`。
+- 按日缓存：`ClimateSystem.evaluate` 只在本地日期 / 地理参数变化时重算。
+- 时间跳转（手动改时、节气跳转、场景 / 城市预设、±1h、实时同步）后：立即重算天文 / 气候 / 气象，
+  **将水文重置为初始平衡态**（土壤含水 32%、无积水 / 积雪 / 霜 / 露，累计量清零，`resetReason` 记录原因），
+  同步立即对齐光照与粒子强度。
+- 时间倍速预设：1× / 10× / 60× / 3600×；支持暂停 / 继续 / 前进 / 回退 / 实时同步。
+
+### 2. 太阳
+
+`astronomy/SunCalculator.js` 使用 NOAA Solar Calculator 低精度公式：儒略世纪 → 几何平黄经 / 平近点角 →
+中心差 → 真黄经 / 视黄经 → 黄赤交角 → 赤纬与时差；由 UTC 分钟、经度与时差求真太阳时与时角，
+再以 ENU 分量求高度角与真北方位角。日出 / 日落使用 −0.833°（含大气折射与视半径），
+并计算民用 −6° / 航海 −12° / 天文 −18° 晨昏蒙影；高纬度自动处理极昼 / 极夜。
+
+- 修改纬度 → 太阳轨迹与昼长变化（如 2027-06-22 赤道昼长 12.1 h、60°N 昼长 18.9 h）。
+- 修改经度（同一本地时刻）→ 时角按 4 分钟 / 度变化。
+- 经度 117.2°E、时区 UTC+8 的天津太阳正午约 12:14（时差与经度共同决定）。
+
+### 3. 月亮
+
+`astronomy/MoonCalculator.js` 使用低精度月球轨道根数 + 开普勒方程 + 主要摄动项求地心黄经 / 黄纬，
+转为赤道坐标后由恒星时求时角、高度角与方位角；月相为日月黄经差（0 新月 / 0.25 上弦 / 0.5 满月 / 0.75 下弦），
+照明比例 `(1 − cos 距角)/2`；月出月落按 10 分钟步长扫描当地日内高度过零点线性插值。
+精度约 1~2°，用于展示与光照驱动而非专业历表。
+
+### 4. 二十四节气
+
+`time/SolarTermSystem.js` 由太阳视黄经每 15° 一个节气精确求解：当前节气取黄经已越过且最近的起点，
+当前 / 下一节气时刻通过“估计 + 二分”求黄经穿越时刻（返回上界确保位于交界之后）。
+春分 0°、夏至 90°、秋分 180°、冬至 270°。季节按北半球节气区间定义，南半球做春↔秋、夏↔冬互换。
+
+节气只作为气候背景（季节标签、植被季节色、气候降水的日历年相位）的参考，不直接开关天气：
+霜降不必然结霜，大雪不必然下雪，夏至也不必然最热。
+
+### 5. 气候
+
+`climate/ClimateProfiles.js` 是 8 个气候型的可解释参数表（参考海拔处年均温、季节振幅、昼夜温差、
+基准湿度、湿度季节增量、云量、风速、12 月降水相对权重、积雪倾向、植被季节强度）。
+`ClimateSystem` 计算季节相位 `cos(2π(doy − 200)/365.24)`（南半球峰值日平移半年）、
+海拔修正 `−6.5 °C × (elevation − referenceElevation)/1000`、当月降水权重归一化 `precipFactor`。
+可通过城市预设的 `climateOverrides` 或 `climate.setProfileOverrides(id, overrides)` 覆盖参数。
+
+### 6. 气象
+
+`weather/WeatherSystem.js` 三种来源：
+
+1. **自动模拟（离线）**：在气候日背景上叠加确定性一维平滑值噪声（世界日序 × 不同频率与种子通道）：
+   云量、湿润信号（超过季节阈值时产生降水）、温度距平、风速系数、风向、湿度扰动。
+   昼夜温度曲线 05:00 最低、14:30 最高；降水使气温略降并使湿度 / 云量升高；露点用 Magnus 公式；
+   能见度随降水指数下降，并在高湿、露点差小、风速低时形成辐射雾。相同地理种子 + 日期时间 → 结果完全一致。
+2. **手动覆盖**：用户调整任一气象滑块（或天气条件预设）即进入手动模式；降水类型可选自动（按气温判断雨 / 雪 / 雨夹雪）或强制。
+3. **真实数据接口**：`env.setRealDataProvider({ name, fetchWeather(ctx) })`，`fetchWeather` 返回
+   `{ temperature, humidity, pressure, windSpeed, windDirection, gust, cloudCover, precipitation, precipitationType, visibility, surfaceTemperature, updatedAt }`；
+   通过 `env.refreshRealData()` 拉取。未配置、抛错或观测超过 30 分钟有效期（`maxObservationAgeMs`）时明确回退离线模拟，
+   并在 `weather.dataSource` / `fallbackReason` / `updatedAt` 与面板中展示。
+
+### 7. 光照
+
+`environment/lighting/LightingSystem.js` 在自动模式下按太阳高度角采样天空色带（夜晚 / 晨昏 / 蓝调 / 金色 /
+低角度 / 上午 / 正午）与色温（1900 K → 5900 K），并叠加云量、降水、能见度衰减：
+
+- 太阳高度角 > 0° 才产生直接日光，强度 `∝ smoothstep(0→7°, alt) × 高度增强 × 云 / 雨 / 雾衰减`；
+- 太阳低于地平线且月亮在地平线以上时，按月亮高度、照明比例（月相）、云量产生冷色直接月光；
+- 月亮低于地平线且太阳在夜间时方向光强度为 0，仅保留半球环境光，保证夜景可读；
+- 室内灯光等级在太阳高度 8°→−4° 间渐亮，并受云量 / 降水 / 雾轻微提前点亮；
+- 平滑使用现实时间指数逼近（自动模式 λ=3.4，手动 λ=2.2）；时间跳转时立即对齐。
+
+手动覆盖保留清晨 / 正午 / 黄昏 / 月夜预设及强度、高度角、方位角、色温、阴影强度滑块。
+
+### 8. 地表水文
+
+`hydrology/HydrologySystem.js` 在当前景观地面范围建立 `24×24` 网格（默认 0.5 m 单元），
+单元格高度 = `getTerrain(x,z).height` + 厘米级确定性微起伏 − 景观声明的浅洼地高斯凹陷；
+流向用 `RunoffModel.buildRunoffRouting` 以最陡下降（D8）预计算，水流只能流向更低单元，边界单元排出系统。
+
+每个固定步长：
+
+1. 屋顶集水：由 `getEnvironmentAnchors().roofs` 提供面积与 4 个屋檐锚点；屋面雨水膜 / 融雪以指数速率排向锚点所在网格。
+2. 地面单元：降水先填截留容量 → 穿落雨 + 融雪 + 屋顶来水进入地表 → 下渗（受下渗率与土壤剩余容量限制）→
+   超过洼蓄容量的水按流向转移；低洼汇水点额外保留约 2.5 mm 后溢流为径流。
+3. 蒸发：由气温、湿度饱和差、太阳高度与风速计算潜在蒸发，依次从截留、积水、土壤取水。
+4. 融雪：`max(0, 气温)×0.65 + 太阳因子×0.55` mm/h（屋顶 ×1.15），融水成为地表水。
+5. 霜 / 露：`surfaceTemperature < 0.5 °C` 且湿度 ≥ 60% 且露点 ≥ 地表温度 − 2 °C 时凝华成霜；
+   `surfaceTemperature > 0.5 °C` 且高湿且露点接近地表温度时凝露；升温 / 日照 / 干燥消退。
+6. 湿透度：只有液态降水、融雪水或外来径流才增加地表湿润度；降雪本身不计入湿润度。
+7. `WaterBalance` 记录面积平均的输入、蒸发、径流与蓄水变化，可诊断闭合误差（验收要求 < 1e-4 mm）。
+
+地表参数表（`hydrology/WaterBalance.js`）：
+
+| 类型 | 下渗 mm/h | 洼蓄 mm | 截留 mm | 土壤容量 mm | 排水系数 | 蒸发系数 | 积雪容量 mm SWE |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| grass 草地 | 18 | 2.0 | 1.2 | 70 | 0.35 | 0.9 | 55 |
+| soil 土壤 | 28 | 3.0 | 0.6 | 95 | 0.2 | 0.8 | 50 |
+| stone 石板路 | 2.5 | 0.8 | 0.15 | 6 | 0.85 | 1.15 | 22 |
+| wood 木平台 | 1.5 | 0.7 | 0.15 | 5 | 0.9 | 1.1 | 20 |
+| roof 屋顶 | 0 | 0.5 | 0.05 | 1 | 0.97 | 1.3 | 30 |
+| rock 岩石 | 0.8 | 0.5 | 0.1 | 3 | 0.95 | 1.0 | 18 |
+| water 水面 | 0 | 50 | 0 | 0 | 0.1 | 1.5 | 10 |
+| vegetation 植被 | 14 | 2.2 | 1.6 | 55 | 0.4 | 0.95 | 45 |
+| wall 墙体 | 0 | 0.4 | 0.05 | 1 | 0.95 | 1.2 | 15 |
+
+小屋景观的地表分区：建筑与屋檐投影为 `roof` 障碍（降水由屋面集水区收集），木露台 `wood`，石板路 `stone`，
+花坛 `soil`，其余院落与草坡 `grass`；4 处浅洼地作为推荐水洼位置。积雪覆盖率按单格 SWE 在
+0.08~1.38 mm 之间线性渐增（避免开启降雪瞬间全覆盖）；积雪容量 2 倍后多余雪转为地表水。
+
+### 9. 风场与天气视觉效果
+
+`environment/weather/WeatherEffects.js` 读取气象模型的风速 / 风向 / 阵风并平滑为世界风场向量
+（`windField = { x, z, strength, speed, direction, gust }`，`strength = clamp(windSpeed/8, 0, 1.6)` 叠加阵风），
+所有效果共享同一风场：
+
+- `WindEffect`：通过 `userData.environment.wind` 驱动树木 / 花卉 / 实例化草丛；风力 ≥ ~2.7 m/s 时飘落少量叶片。
+- `RainEffect`：GPU 雨丝 `uWind = windField × 4.2`；飞溅实例；水洼池（28 个）位置来自水文积水网格，
+  雨停后随积水蒸发缩小直至隐藏；12 个同心涟漪共享材质。
+- `SnowEffect`：点精灵 `uWind = windField × 1.8`；强度来自降水 mm/h 与降水类型。
+- `FrostEffect`：状态追踪（霜由水文计算，材质由 `SurfaceResponse` 驱动）。
+- `FogEffect`：`scene.fog` 密度上限 0.028（不遮住模型）+ 14 个低位薄雾精灵限定在景观范围，随共享风场漂移。
+
+### 10. 地表材质响应
+
+`environment/materials/EnvironmentMaterial.js` 通过 `onBeforeCompile` 包装任意 `MeshStandardMaterial`：
+unused 的世界法线由 `dFdx/dFdy(vEnvWorldPos)` 求得，按能力位（`uEnvCaps` / `uEnvCaps2`）混合湿润、凝露、
+季节色、霜冻、积雪；uniform 归零时着色与原始材质一致。`SurfaceRegistry` 按“原始材质 + 能力组合”分组包装，
+共享材质但能力不同的对象互不影响；`restore()` 还原原始材质引用并释放包装材质。
+`surfaces/SurfaceResponse.js` 用现实时间平滑水文统计与季节色（春鲜绿 / 夏原绿 / 秋金黄 / 冬灰褐，
+强度乘以气候 `seasonalStrength`），避免视觉突变。
+
+## 统一环境状态
+
+`EnvironmentManager.getState()` 返回 `EnvironmentState` 的唯一快照：
 
 ```js
-const environment = {
-  lighting: { mode: "sun", preset: "afternoon", intensity: 1.5, elevation: 45, azimuth: 120, temperature: 5600, shadowIntensity: 0.86 },
-  wind: { enabled: true, speed: 0.3, direction: 45, gust: 0.1 },
-  rain: { enabled: false, intensity: 0.5, wetness: 0 },
-  snow: { enabled: false, intensity: 0.5, accumulation: 0, flakeSize: 1, fallSpeed: 1 },
-  frost: { enabled: false, intensity: 0.3 },
-};
+{
+  geography: { latitude, longitude, elevation, orientation, timezone, terrainSlope, terrainAspect,
+               surfaceType, climateId, climateOverrides, hemisphere, hemisphereLabel, cityName, ... },
+  time: { epochMs, dateTime, date, time, timezone, timezoneOffset, speed, paused, realTimeSync,
+          realElapsed, simElapsed, renderFrames, daySeconds, ... },
+  astronomy: { sunAltitude, sunAzimuth, moonAltitude, moonAzimuth, moonPhase, moonIllumination,
+               moonPhaseName, daylightHours, solarTerm, sunrise, sunset, dayPhase, seasonLabel,
+               moonrise, moonset, twilight, sun: {...}, moon: {...}, term: {...}, ... },
+  climate: { profileId, profileName, annualMean, seasonalAmplitude, seasonalFactor, dailyMean,
+             diurnalRange, humidityBase, cloudBase, windBase, precipFactor, seasonalStrength, ... },
+  weather: { temperature, surfaceTemperature, humidity, pressure, windSpeed, windDirection, gust,
+             cloudCover, precipitation, precipitationType, visibility, dewPoint,
+             dataSource, updatedAt, isRealData, fallbackReason },
+  hydrology: { soilMoisture (0~1), surfaceWetness (0~1), pondingDepth (mm), pondingMax (mm),
+               puddleCount, snowWaterEquivalent (mm), snowCoverage (0~1), frostCoverage (0~1),
+               dewCoverage (0~1), cumulativePrecipitation (mm), cumulativeEvaporation (mm),
+               cumulativeRunoff (mm), storageMm, resetReason, balance: { input, evaporation, runoff,
+               deltaStorage, imbalance, balanced }, units: {...} },
+  lighting: { mode, elevation, azimuth, directionalIntensity, temperature, shadowIntensity,
+              hemiIntensity, exposure, interiorLevel, background, sunColor, lightSource, dayPhase },
+  surface: { visual: {...}, surfaces: { materials, meshes, state } },
+  effects: { effective: {...}, windField: {...}, effects: { wind, rain, snow, frost, fog } },
+  controls: { lightingMode, manualLighting, weatherMode, realDataMode, manualWeather,
+              activeScenario, activeWeatherPreset, activeProcess, processElapsed,
+              showCompass, showSunPath, showHydrologyDebug, timeSpeeds, weatherLimits, solarTerms },
+}
 ```
 
-- 角度约定：`lighting.azimuth` 与 `wind.direction` 均从 +X 轴朝 +Z 方向计量（0~360°）。
-- `lighting.intensity` 是倍率：`1.5` 对应正午方向光 2.7，预设按各自基准强度缩放。
-- `rain.wetness` 未降雨时回写当前残余湿润度；降雨时目标湿润度取 `max(rain.wetness, 0.35 + 0.65 × intensity)`，雨停后缓慢蒸发。
-- `snow.accumulation` 为积雪目标程度：开启降雪时向它积累，关闭后缓慢融化；通过面板开启降雪且当前为 0 时自动设为 0.6。
-- 取值范围（`ENVIRONMENT_LIMITS`，位于 `src/config/sceneConfig.js`）：
+明确区分：用户输入（地理 / 时间 / 手动气象 / 手动光照）、模型计算（天文 / 气候 / 自动气象 / 水文 / 光照）、
+外部观测（真实数据 provider，带来源与时间）与视觉表现（effects / surface / 粒子 uniform）。
 
-| 参数 | 范围 | 默认 |
-| --- | --- | --- |
-| `lighting.intensity` | 0.3 – 3.0 | 1.5 |
-| `lighting.elevation` | 8 – 85° | 45 |
-| `lighting.azimuth` | 0 – 360° | 120 |
-| `lighting.temperature` | 2500 – 10000 K | 5600 |
-| `lighting.shadowIntensity` | 0 – 1 | 0.86 |
-| `wind.speed` / `wind.gust` | 0 – 1 | 0.3 / 0.1 |
-| `wind.direction` | 0 – 360° | 45 |
-| `rain.intensity` / `snow.intensity` / `frost.intensity` | 0 – 1 | 0.5 / 0.5 / 0.3 |
-| `snow.accumulation` | 0 – 1 | 0 |
-| `snow.flakeSize` / `snow.fallSpeed` | 0.5 – 1.6 / 0.4 – 1.8 | 1 / 1 |
+## 公开 API（EnvironmentManager）
 
-EnvironmentManager 公开方法：`applyPreset(id)`、`applyConfig(patch)`、`setLightingMode(mode)`、
-`setLightingPreset(preset)`、`setLightingParam(key, value)`、`setWeatherParam(group, key, value)`、
-`clearWeather()`、`getConfig()`、`getState()`。
+```js
+// 地理
+env.setGeography({ latitude, longitude, elevation, timezone, orientation, terrainSlope, terrainAspect, surfaceType, climateId })
+env.setOrientation(deg)
+env.applyCityPreset("tokyo")
+env.setClimate("polar")                             // 7 个基础气候型 + oceanic
+env.setClimateOverrides("polar", { annualMean: 5 })
+
+// 时间
+env.setDateTime("2027-06-22T12:00:00")
+env.setLocalTimeSeconds(43200)
+env.jumpToSolarTerm(9)                              // 0 立春 … 9 夏至 … 23 大寒
+env.stepTime(3600)                                  // 回退传负数
+env.setSpeed(60) / env.setPaused(true) / env.togglePause() / env.setRealTimeSync(true)
+
+// 气象
+env.setWeatherMode("auto" | "manual")
+env.setWeatherParam("temperature", 20)              // 自动模式下自动切换手动并覆盖
+env.applyWeatherPreset("rain")                      // 不改地理与时间
+env.clearWeather()
+env.setRealDataProvider(provider)
+env.setRealDataMode("offline" | "real")
+await env.refreshRealData()
+
+// 典型场景 / 过程
+env.applyScenarioPreset("tianjinSummerNoon")         // 只改地理 + 时间
+env.startProcess("clearToRain") / env.stopProcess()
+
+// 光照（手动覆盖）
+env.setLightingMode("auto" | "manual")
+env.setLightingPreset("dusk" | "night" | ...)
+env.setLightingParam("temperature", 3200)
+
+// 视图 / 调试
+env.setShowCompass(true) / env.setShowSunPath(true) / env.setShowHydrologyDebug(false)
+env.resetHydrology("reason")
+env.fastForward(600)                                // 快进 600 模拟秒（固定 1 s 步长，供调试 / 测试）
+env.getState() / env.getConfig() / env.subscribe(fn)
+```
+
+`window.__app`（兼容 `window.__cottage`）：`THREE / LandscapeBase / registry / renderManager / sceneManager /
+environmentManager / cameraController / gui / switchLandscape / fastForward(seconds) / getState()`。
 
 ## 模块结构
 
 ```text
 src/
-  main.js                         入口：装配各模块、统一 rAF 主循环、调试入口 window.__app
-  config/
-    sceneConfig.js                渲染 / 相机配置、environment 默认值与取值范围
+  main.js                         入口：装配各模块、统一 rAF 主循环、调试入口
+  config/sceneConfig.js           渲染 / 相机 / 固定步长 / 默认地理 / 默认时间 / 手动光照默认值
   core/
-    RenderManager.js              WebGLRenderer、阴影、色调映射、像素比与窗口尺寸
-    SceneManager.js               场景生命周期、景观切换、系统挂载、旧景观资源释放
-    EnvironmentManager.js         environment 配置与光照 / 天气 / 表面材质系统协调
-  landscapes/
-    LandscapeBase.js              景观统一接口、userData 能力遍历、取景采样、默认释放
-    LandscapeRegistry.js          景观注册表（id → 构造器）
-    CottageLandscape.js           第一期示例景观的组装与环境能力声明
-    cottage/                      小屋几何与材质构建模块（house / yard / props / vegetation / base / terrain / materials / layout）
+    EventBus.js                   轻量事件总线
+    SimulationClock.js            现实时间 / 模拟时间 / 渲染帧；固定步长累加器
+    EnvironmentState.js           统一环境状态快照容器
+    RenderManager.js              WebGLRenderer、阴影、色调映射、像素比
+    SceneManager.js               场景生命周期、景观切换、资源释放、重新取景
+    EnvironmentManager.js         统一协调层：推进各系统、处理跳转 / 预设 / 过程、输出状态
+  geography/
+    CoordinateSystem.js           真北 / 方位角 / 风向 / 朝向旋转 / 局部↔世界坐标换算
+    GeographySystem.js            经纬度、海拔、朝向、时区、坡度坡向、地表、气候区域
+  time/
+    TimeSystem.js                 UTC 时刻 + IANA 时区本地换算、倍速 / 暂停 / 实时同步
+    SolarTermSystem.js            二十四节气精确求解、季节与半球换算
+  astronomy/
+    SunCalculator.js              NOAA 太阳位置、日出日落、晨昏蒙影、昼夜阶段
+    MoonCalculator.js             低精度月球轨道、月相、照明比例、月出月落
+    AstronomySystem.js            汇总太阳 / 月亮 / 节气 / 昼夜阶段
+  climate/
+    ClimateProfiles.js            8 个气候型参数表与覆盖解析
+    ClimateSystem.js              季节相位、海拔修正、降水月权重、按日缓存
+  weather/
+    WeatherSystem.js              状态模型：自动确定性模拟 / 手动覆盖 / 真实数据与回退
+  hydrology/
+    WaterBalance.js               地表参数表 + 水量平衡记录器与诊断
+    RunoffModel.js                D8 最陡下降流向与单步径流分配
+    HydrologySystem.js            网格水量平衡、屋顶集水、雪 / 霜 / 露、积水网格、调试层
+  surfaces/
+    SurfaceMaterial.js            转出 EnvironmentMaterial（兼容入口）
+    SurfaceRegistry.js            转出 SurfaceRegistry（兼容入口）
+    SurfaceResponse.js            水文 / 季节 → 材质视觉平滑
   environment/
     lighting/
-      LightingSystem.js           日光 / 月光方向光、半球光、阴影、背景、曝光、内部灯光等级
-      lightingPresets.js          清晨 / 正午 / 黄昏 / 月夜预设、色温换算、预设参数生成
-    weather/
-      WeatherEffect.js            天气效果生命周期基类
-      WeatherSystem.js            效果注册、平滑天气状态、共享风场、范围适配
-      WindEffect.js               植被摇曳 + 飘动树叶粒子
-      RainEffect.js               雨丝 Shader、飞溅涟漪、水洼、湿润表面驱动
-      SnowEffect.js               雪花 Shader、积雪表面驱动
-      FrostEffect.js              霜冻表面驱动
+      LightingSystem.js           天文 + 气象自动光照、手动预设、室内灯光等级
+      lightingPresets.js          手动预设与色温换算
     materials/
-      EnvironmentMaterial.js      通用 PBR 材质包装（湿润 / 积雪 / 霜冻片元混合）
-      SurfaceRegistry.js          按 userData 能力收集并包装表面材质，可完整还原
-    presets/
-      environmentPresets.js       六个环境预设（纯参数组合，不含景观模型）
+      EnvironmentMaterial.js      通用 PBR 材质包装（湿润 / 凝露 / 季节 / 霜 / 雪）
+      SurfaceRegistry.js          按原始材质 + 能力组合收集 / 包装 / 还原
+    weather/
+      WeatherEffects.js           天气视觉调度、共享风场与平滑强度
+      WeatherEffect.js            效果生命周期基类
+      WindEffect.js / RainEffect.js / SnowEffect.js / FrostEffect.js / FogEffect.js
+  rendering/
+    EnvironmentRenderer.js        光照 + 场景雾容器 + 太阳轨迹协调
+    SunPath.js                    当日太阳轨迹线与当前太阳标记
+    LightingSystem.js / CameraController.js   兼容转发入口
+  landscapes/
+    LandscapeBase.js              统一接口：朝向、地形 / 地表查询、锚点、取景采样、默认释放
+    LandscapeRegistry.js          景观注册表
+    CottageLandscape.js           示例景观：几何组装、地表分区、屋顶 / 洼地锚点、内部灯光
+    cottage/                      小屋几何、材质标签、地形与院落模块
+  data/
+    cityPresets.js                城市地理预设（8 场景城市 + 4 补充城市）
+    weatherPresets.js             10 个天气条件预设（独立参数）
+    environmentPresets.js         8 个典型场景预设 + 6 个环境过程演示
+    climateProfiles.js            转出 ClimateProfiles
+  ui/
+    Compass.js                    真北朝上指南针（朝向箭头 / 太阳月亮标记 / 相机视线）
+    EnvironmentDashboard.js       场景外围环境仪表盘
+    ControlPanel.js               转出 GUIController
   controls/
-    CameraController.js           正交相机、OrbitControls、包围盒自适应取景、安全区、自动环绕
-    GUIController.js              控制面板、键盘快捷键、面板安全区通知
-  utils/                          固定种子 PRNG / 值噪声 / 几何体合并与管状体工具
-  style.css                       页面与面板样式
+    CameraController.js           正交相机、安全区避让、自动环绕、真实顶点取景
+    GUIController.js              六分页面板、事件绑定、同步与快捷键
+  utils/random.js / geometry.js   固定种子 PRNG、2D 值噪声、几何合并工具
 scripts/
-  build-standalone.mjs            Vite 构建后内联 JS/CSS 生成单文件 HTML
-  verify-scene.mjs                Playwright 验收检查与截图
+  build-standalone.mjs            内联构建单文件 HTML
+  verify-scene.mjs                58 项 Playwright 验收与 19 张截图
 ```
 
-### 模块职责与解耦关系
+### 解耦关系
 
-- **Landscape**：只负责几何体、原始材质、空间结构，以及通过 `userData.environment` 声明
-  环境响应能力（可湿润 / 可积雪 / 可结霜 / 可受风及摆动参数）；不创建天气粒子、全局光源或控制器。
-- **LightingSystem**：只读取 `environment.lighting`，用一盏 `DirectionalLight` + 一盏 `HemisphereLight`
-  平滑实现日光 / 月光、色温、阴影与背景；按景观包围盒适配阴影范围；输出内部灯光等级。
-- **WeatherSystem / WeatherEffect**：读取 `environment.wind/rain/snow/frost`，维护平滑后的有效状态与
-  共享风场；所有粒子范围由当前景观 `getBounds()` / `getGround()` 自动推导；各效果互不依赖、可自由组合。
-- **EnvironmentMaterial / SurfaceRegistry**：通过 `onBeforeCompile` 在任意 `MeshStandardMaterial`
-  的片元阶段混合湿润（降粗糙度、压暗）、积雪（法线朝上 + 贴地低矮物体）、霜冻（轻薄冷调泛白）。
-  强度由 uniform 驱动，归零时与原始材质完全一致；`SurfaceRegistry.restore()` 可把原始材质引用
-  完整还原，切换景观或卸载时自动调用。
-- **SceneManager**：景观创建、切换、资源释放；切换时按顺序解绑旧景观环境材质 → 释放旧景观 →
-  挂载新景观 → 重新绑定环境系统（材质、阴影范围、天气范围）→ 重新计算相机取景。
-- **CameraController**：只依赖景观包围盒与顶点采样，不依赖任何具体景观；支持安全区插图（面板遮挡）。
+- **Landscape**：只提供几何体、原始材质、地形高度 / 地表类型查询、包围盒、环境能力声明
+  （`userData.environment`）、屋顶 / 檐口 / 洼地 / 灯光锚点与内部灯光接口；不包含任何天文、气象、水文逻辑。
+- **环境效果层**（光照、天气视觉、表面材质、水文）只通过统一接口访问景观，源码中不出现 `Cottage` / `Roof01`
+  等具体模型名称（`CottageLandscape.js` 除外）。
+- **各领域系统**彼此不直接写对方状态：`EnvironmentManager` 按顺序推进并把结果写入 `EnvironmentState`，
+  UI 与渲染层只读统一状态。
 
 ## 扩展指南
 
 ### 新增景观
 
-1. 继承 `LandscapeBase` 并实现 `build()`；按需覆盖 `getGround()` 与 `setInteriorLightLevel(level)`。
-2. 给需要受环境影响的对象打 `userData.environment` 标签：
+1. 继承 `LandscapeBase` 并实现 `build()`；覆盖以下方法即可获得完整环境适配：
 
 ```js
-// 表面：可被雨淋湿、积雪、结霜
-mesh.userData.environment = { wettable: true, snowable: true, frostable: true };
-
-// 可受风对象：kind 支持 "tree"（整体绕根部摆动）、"flower"（单株花朵）、
-// "instanced"（InstancedMesh 逐实例倾斜，材质需可实例化）
-group.userData.environment = {
-  windResponsive: true,
-  wind: { kind: "tree", amplitude: 0.024, frequency: 0.9, phase: 0.4 },
-};
-
-// 全屏落影等不参与取景 / 包围盒的物件
-shadowPlane.userData.excludeFromBounds = true;
-```
-
-3. `getGround()` 返回地面范围、高度采样与可选推荐水洼位置：
-   `{ minX, maxX, minZ, maxZ, y, heightAt(x, z), puddleSpots: [{ x, z, radius, rotation }] }`。
-4. 在 `main.js` 中注册：
-
-```js
-registry.register({
-  id: "my-landscape",
-  name: "我的景观",
-  description: "可选说明",
-  create: (config) => new MyLandscape(config),
-});
-```
-
-注册后控制面板的景观下拉框自动出现该选项；`sceneManager.mountLandscape("my-landscape")`（或
-`window.__app.switchLandscape`）会依次释放旧景观、重新包装新景观材质、按新包围盒适配光照阴影、
-重新计算雨雪粒子体积、水洼位置、风对象与相机取景，无需改动任何环境系统代码。
-（验证脚本 `verify-scene.mjs` 动态注册了一个测试小岛来证明这一点。）
-
-### 新增天气效果
-
-1. 继承 `WeatherEffect`，实现 `init(context)`、`update(dt, context)`、`dispose()`，按需覆盖
-   `setParams / enable / disable / onLandscapeChanged`。
-2. 从 `context` 读取：`root`（天气对象挂载点）、`scene/camera/renderer`、`landscape`、`bounds`、
-   `ground`、`surfaces`（表面材质注册表）、`windField`（共享风场）、`weather`（平滑后的有效参数）、
-   `time`。粒子资源在 `init` 中一次性创建并复用，方向与速度读取 `context.windField`；
-   生成范围读取 `context.bounds / context.ground`，不要写死坐标。
-3. 在 `WeatherSystem` 构造函数的注册列表中加入实例：
-
-```js
-for (const effect of [new WindEffect(), new RainEffect(), new SnowEffect(), new FrostEffect(), new MyEffect()]) {
-  this.register(effect);
+class MyLandscape extends LandscapeBase {
+  build() { /* 程序化几何，写入 this.group；打 userData.environment 标签 */ this._built = true; this._bounds = this.computeBounds(); return this; }
+  heightAtLocal(x, z) { return 0; }                  // 局部坐标地面高度（米）
+  surfaceTypeAtLocal(x, z) { return "grass"; }       // grass / soil / stone / wood / roof / rock / water
+  isInsideTerrainLocal(x, z) { return Math.abs(x) <= 5 && Math.abs(z) <= 5; }
+  getGround() { return { minX, maxX, minZ, maxZ, y: 0, heightAt: (x,z) => this.getTerrain(x,z).height, puddleSpots: [] }; }
+  getEnvironmentAnchors() {
+    return {
+      roofs: [{ area: 12.5, anchors: [{ x, y, z }, ...] }], // 世界坐标；水文据此收集屋面雨水 / 融雪
+      basins: [{ x, z, radius: 0.4, depth: 0.06 }],        // 世界坐标浅洼地
+      drainage: anchors, lights: [],
+    };
+  }
+  setInteriorLightLevel(level) { /* 由光照系统通过统一接口驱动 */ }
 }
 ```
 
-若需要新的配置字段，在 `sceneConfig.js` 的 `ENVIRONMENT_DEFAULT` / `ENVIRONMENT_LIMITS` 与
-`EnvironmentManager.normalizeConfig` 中登记，并在 `WeatherSystem.update` 中把配置平滑为有效值后
-通过 `context.weather` 暴露。
+2. 表面环境能力标签（`userData.environment`）：
 
-### 新增光照 / 环境预设
+```js
+mesh.userData.environment = {
+  surfaceType: "roof",                 // 决定水文参数与材质能力
+  wettable: true, snowable: true, frostable: true, dewable: true,
+  seasonal: false,                     // 植被可设 true 参与季节变色
+  permeability, retention, drainageRate, snowCapacity,   // 可选，缺失时由 surfaceType 查表
+};
+```
 
-- 光照预设：在 `lightingPresets.js` 的 `sun` 或 `moon` 下增加条目（高度角、方位角、基准强度、
-  色温、色调混合、半球光、背景色、曝光、内部灯光等级、阴影强度），面板与 `setLightingPreset` 自动可用。
-- 环境预设：在 `environmentPresets.js` 增加完整参数组合即可，禁止包含景观模型引用。
+3. 可受风对象：
+
+```js
+group.userData.environment = {
+  windResponsive: true,
+  wind: { kind: "tree" | "flower" | "instanced", amplitude: 0.024, frequency: 0.9, phase: 0.4 },
+};
+```
+
+4. 在 `main.js` 中 `registry.register({ id, name, description, create })`。切换景观时 SceneManager /
+   EnvironmentManager 会自动：应用当前地理朝向 → 包装材质 → 重建水文网格并重置 → 适配天气粒子与雾范围 →
+   适配光照阴影 → 重新取景 → 释放旧景观 GPU 资源。
+
+### 新增气候型
+
+在 `climate/ClimateProfiles.js` 中增加参数表（参考 `temperateMonsoon`），面板气候下拉框自动出现。
+`precipMonthly` 为 12 个月相对权重；南半球 `flipSeasons: true` 会平移半年；`referenceElevation` 决定海拔修正基准。
+
+### 新增天气条件预设
+
+在 `data/weatherPresets.js` 中增加字段（温度、湿度、气压、风速 / 风向、阵风、云量、降水 mm/h、降水类型、能见度），
+无需改动任何系统；应用后进入手动模式，不影响地理与时间。
+
+### 接入真实数据
+
+```js
+env.setRealDataProvider({
+  name: "我的气象站",
+  async fetchWeather({ latitude, longitude, elevation, timezone, epochMs }) {
+    return {
+      temperature: 18.2, humidity: 64, pressure: 1012, windSpeed: 3.4, windDirection: 120,
+      gust: 0.2, cloudCover: 35, precipitation: 0, precipitationType: "none",
+      visibility: 22, updatedAt: new Date().toISOString(),
+    };
+  },
+});
+env.setRealDataMode("real");
+await env.refreshRealData();
+```
+
+获取失败 / 未配置 / 过期时自动回退离线模拟，`weather.fallbackReason` 与面板数据来源会明确标注。
+
+### 新增天气视觉效果
+
+继承 `WeatherEffect`，实现 `init / update / dispose / onLandscapeChanged`，读取 `context` 中的
+`root / bounds / ground / windField / weather（平滑强度）/ hydrology / getPuddles / camera / renderer`，
+在 `WeatherEffects` 构造函数的注册数组中加入实例即可；粒子资源在 `init` 创建并复用，范围不得写死景观坐标。
 
 ## 验证
 
@@ -220,28 +485,31 @@ node scripts/verify-scene.mjs --url http://127.0.0.1:5188/ --out deliverables/ch
 node scripts/verify-scene.mjs --file ./微观独栋小屋.html --out deliverables/checks-standalone
 ```
 
-检查项（57 项）：解耦架构模块、天气效果注册、userData 环境标签、默认配置、低面数渲染、
-面板展开 / 收起时沙盘完整入画与居中、自动环绕开关与转动、拖拽 / 滚轮 / 重置 / 缩放下限 / 双击复位、
-日光三时段预设、月光模式与冷暖色、夜间建筑内部灯光、日光↔月光平滑过渡、光照参数运行时调整、
-风驱动树 / 花 / 草、降雨粒子 / 飞溅 / 水洼 / 湿润、雨强调整、晴朗恢复与材质还原、降雪与雪花参数、
-霜冻、原始材质还原与重挂载、六个环境预设、日光+雨 / 日光+雪 / 月光+霜冻自由组合、
-动态注册并切换测试景观（相机取景 / 粒子体积 / 材质 / 风对象自动适配）、面板交互、
-桌面 / 平板 / 手机视口及移动端面板展开避让、无控制台错误；并输出各预设、组合与视口截图到
-`deliverables/checks/`（被根 `.gitignore` 忽略）。
-
-调试入口：`window.__app`（`THREE / LandscapeBase / registry / renderManager / sceneManager /
-environmentManager / cameraController / gui / switchLandscape / fastForward(seconds) / getState()`，
-兼容别名 `window.__cottage`）。
+检查项（58 项）：解耦模块与统一状态、userData 完整地表能力、屋顶 / 檐口 / 洼地锚点、地形查询、初始天文节气、
+低面数与调用数、面板安全区居中与收起、六分页控件完整、场景预设不改天气、天气预设不改地理时间、时间倍速 / 暂停 /
+步进与水文重置、节气跳转、视图开关、过程演示、经纬度 / 日期 / 节气 / 极昼极夜 / 南北半球、45 天月相周期、
+太阳 / 月亮地平线规则与光照方向一致、景观朝向与阴影相对方向、时区保持本地时钟、海拔 / 气候区域 / 配置覆盖、
+离线确定性、手动覆盖与降水类型、真实数据回退与成功、风 / 雨 / 雪共享风场与树木摆动、雾效、D8 径流方向、
+降雨积水与水量平衡、雨效粒子 / 材质 uniform、雨停蒸发、渐进积雪与屋顶积雪、融雪产水与平衡、
+霜 / 露形成与消退、植被季节色、材质还原与重新包装、共享材质能力隔离、动态景观切换自动适配与释放、
+移动端面板避让与无横向滚动、`?ui=0` 干净截图、悬浮 UI 无重叠（窄屏 469×692 与矮屏 900×700）、无控制台错误；
+并输出 19 张截图到 `deliverables/checks/`。
 
 ## 渲染与实现注意
 
-- **屋顶板必须相对山墙斜面沿法线抬高一个板厚**，否则山墙斜面与屋面共面会 z-fighting，屋顶被渲染成米白色。
-- 阴影使用 `PCFShadowMap`（r186 中 `PCFSoftShadowMap` 已废弃），`shadowMap.autoUpdate` 保持默认 true。
-- 通用材质在片元着色器中用 `dFdx/dFdy(vEnvWorldPos)` 求世界法线判断朝上表面；低矮物体积雪使用
-  `uEnvGroundY`（随景观 `getGround().y` 自动更新），因此景观不在地面 y = 0 时也正确。
-- 雨雪均使用 GPU 粒子：雨为 `LineSegments` + 顶点着色器解析下落与风偏，雪为 `Points` +
-  顶点 / 片元着色器；粒子数与可见比例由强度连续控制，关闭时隐藏 mesh 并跳过 uniform 更新。
-- 相机取景使用景观真实顶点采样（`LandscapeBase.getFitSamples()`）求投影轮廓中心与一周最大视幅，
-  避免包围盒“虚角”导致构图偏移；观察中心在水平面内固定在景观中心，自动环绕不偏心。
-- 单文件构建脚本内联 JS/CSS 时必须使用函数式 `String.replace`，否则压缩代码中的 `$&` 等序列会被当成替换模式。
-- 全部几何体、材质、落影贴图程序化生成；围栏与草丛使用 `InstancedMesh`，静态构件按材质合并。
+- **屋顶板必须相对山墙斜面沿法线抬高一个板厚**，否则山墙斜面与屋面共面会 z-fighting，屋顶发白。
+- 阴影用 `PCFShadowMap`（r186 中 `PCFSoftShadowMap` 已废弃），`shadowMap.autoUpdate` 保持默认 true；
+  方向光始终保留 `castShadow = true`，避免运行时切换阴影导致材质重编译。
+- 通用材质世界法线由 `dFdx/dFdy(vEnvWorldPos)` 求得；贴地积雪只作用在地面以上 0.03–0.3 范围
+  （`uEnvGroundY` 相对高度），不会把底座岩层侧面染白。
+- 太阳轨迹 / 节气求解依赖黄经单调性，二分后返回上界 `hi`，避免浮点落在节气交界前一刻导致显示上一个节气。
+- 水文 `reset()` 是时间跳转 / 景观切换的统一重置入口；`step()` 支持 `deferSnapshot`，高倍速多步时只在最后一步汇总快照。
+- 固定步长最多 120 步 / 帧；低帧率 + 3600× 时同步压低本帧模拟时间，避免时间与水文不同步。
+- 相机取景使用 `LandscapeBase.getFitSamples()` 的真实顶点采样求投影轮廓中心与一周最大视幅；
+  面板展开时 `GUIController` 按面板占用区域设置安全区，旋转景观后由 `SceneManager.refreshFraming()` 重新取景。
+- 悬浮 UI 布局防重叠：品牌与仪表盘放在左上角同一个纵向栈 `.hud-left` 内按文档流排列（不再用独立 fixed top 定位）；
+  底部操作提示居中对齐（桌面 3D 区域中央），窄桌面（≤980px）自动隐藏；移动端底部抽屉展开时仪表盘与指南针让位；
+  验收脚本在 469×692（2×）与 900×700（矮桌面）下逐对检测可见悬浮元素矩形是否相交。
+- 单文件构建 `scripts/build-standalone.mjs` 内联 JS 时必须用函数式 `String.replace`，防止压缩代码中的 `$&` 破坏内联。
+- 无外部模型 / 贴图：全部几何、材质、落影贴图、雾贴图与粒子均为程序化生成；围栏与草丛用 `InstancedMesh`，
+  其余静态构件按材质 `mergeParts` 合并；`deliverables/` 被根 `.gitignore` 忽略。

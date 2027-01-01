@@ -9,7 +9,7 @@ export function createMaterials() {
     new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, ...options });
   const flat = (color, options = {}) => std(color, { flatShading: true, ...options });
 
-  return {
+  const materials = {
     // 房屋
     wall: std(0xf4ecdc, { roughness: 0.95 }),
     wallTrim: std(0xe8dcc7, { roughness: 0.95 }),
@@ -66,4 +66,58 @@ export function createMaterials() {
     flower: flat(0xffffff, { vertexColors: true, roughness: 0.88 }),
     grass: flat(0xffffff, { roughness: 0.92 }),
   };
+
+  // 通用表面类型标签：供水文能力声明与季节变化使用，不依赖具体对象名称
+  const surfaceTypes = {
+    wall: "wall",
+    wallTrim: "wall",
+    foundation: "stone",
+    roof: "roof",
+    roofTrim: "roof",
+    roofShingle: "roof",
+    chimney: "stone",
+    chimneyCap: "stone",
+    wood: "wood",
+    woodDark: "wood",
+    woodLight: "wood",
+    door: "wood",
+    doorPanel: "wood",
+    deckA: "wood",
+    deckB: "wood",
+    deckFrame: "wood",
+    mullion: "wall",
+    metal: "generic",
+    fencePost: "wood",
+    fenceRail: "wood",
+    gate: "wood",
+    gateDark: "wood",
+    stone: "stone",
+    stoneWarm: "stone",
+    stoneCool: "stone",
+    soil: "soil",
+    leafA: "vegetation",
+    leafB: "vegetation",
+    leafC: "vegetation",
+    leafD: "vegetation",
+    trunk: "wood",
+    rockA: "rock",
+    rockB: "rock",
+    rockC: "rock",
+    stem: "vegetation",
+    flowerPink: "vegetation",
+    flowerYellow: "vegetation",
+    flowerLavender: "vegetation",
+    flowerCream: "vegetation",
+    flowerCoral: "vegetation",
+    flower: "vegetation",
+    grass: "grass",
+  };
+  // 仅树冠叶片参与季节变色（保留花草与草地实例的顶点色）
+  const seasonalKeys = new Set(["leafA", "leafB", "leafC", "leafD"]);
+  for (const [key, material] of Object.entries(materials)) {
+    const type = surfaceTypes[key];
+    if (type) material.userData.surfaceType = type;
+    if (seasonalKeys.has(key)) material.userData.seasonal = true;
+  }
+  return materials;
 }

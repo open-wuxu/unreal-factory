@@ -1,13 +1,42 @@
 /**
- * 全局场景配置：渲染、相机与默认环境状态。
+ * 全局场景配置：渲染、相机、默认地理 / 时间 / 手动光照参数。
  *
- * 环境配置（environment）是所有光照 / 天气效果的唯一输入，
- * 运行时通过 EnvironmentManager 修改并平滑过渡，无需重建景观。
+ * 环境几何与气象状态由 EnvironmentManager 统一维护，本文件只提供初始默认值与取值范围。
  *
- * 角度约定：
- * - lighting.azimuth：光源水平方位角（度），从 +X 轴起朝 +Z 方向计量，0~360。
- * - wind.direction：风水平来向（度），与方位角同一约定，0~360。
+ * 角度约定（新）：
+ * - 世界坐标 Y 向上，真北 = -Z，真东 = +X。
+ * - 天文方位角、气候风向、景观朝向均以真北为 0°，顺时针增加（0 北 / 90 东 / 180 南 / 270 西）。
+ * - lighting.azimuth（仅手动覆盖模式）沿用旧约定：从 +X 起朝 +Z，内部加 90° 换算。
  */
+
+/** 固定模拟步长（模拟秒）：气象与水文模型按此步长推进，与渲染帧率无关。 */
+export const FIXED_SIM_STEP = 1;
+
+/** 默认地理：天津（39.12°N, 117.20°E），景观正面朝南（180°）。 */
+export const GEOGRAPHY_DEFAULT = {
+  latitude: 39.12,
+  longitude: 117.2,
+  elevation: 10,
+  orientation: 180,
+  timezone: "Asia/Shanghai",
+  terrainSlope: 0,
+  terrainAspect: 180,
+  surfaceType: "grass",
+  climateId: "temperateMonsoon",
+  climateOverrides: { annualMean: 12.6, seasonalAmplitude: 14.6 },
+  cityId: "tianjin",
+  cityName: "天津",
+  region: "中国 · 华北",
+  seed: 20260101,
+};
+
+/** 默认模拟时间：2027-01-01 08:00（Asia/Shanghai），1× 倍速运行。 */
+export const TIME_DEFAULT = {
+  dateTime: "2027-01-01T08:00:00",
+  speed: 1,
+  paused: false,
+  realTimeSync: false,
+};
 
 export const SCENE_CONFIG = {
   defaultLandscape: "cottage",

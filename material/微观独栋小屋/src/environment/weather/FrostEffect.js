@@ -1,8 +1,10 @@
 import { WeatherEffect } from "./WeatherEffect.js";
 
 /**
- * 霜冻效果：不创建粒子与几何体，而是通过通用表面材质混合（EnvironmentMaterial）
- * 在地面、屋顶、植被等可结霜表面形成轻薄泛白与冷色调。
+ * 霜冻效果：不创建粒子与几何体。
+ * 霜覆盖率由 HydrologySystem 根据气温、地表温度、湿度与露点估算，
+ * 再由 SurfaceResponse 通过通用表面材质形成轻薄泛白与冷色调。
+ * 本效果保留在效果注册表中，用于状态追踪与独立启停。
  */
 export class FrostEffect extends WeatherEffect {
   constructor() {
@@ -21,8 +23,7 @@ export class FrostEffect extends WeatherEffect {
 
   update(dt, context = this.context) {
     this.context = context;
-    const value = this.enabled ? context.weather.frostIntensity : 0;
-    context.surfaces.setFrost(value);
+    const value = this.enabled ? context.hydrology?.frostCoverage ?? context.weather.frostIntensity ?? 0 : 0;
     this.idle = value <= 0.001;
   }
 
@@ -30,7 +31,6 @@ export class FrostEffect extends WeatherEffect {
 
   disable() {
     this.enabled = false;
-    this.context?.surfaces.setFrost(0);
     this.idle = true;
   }
 

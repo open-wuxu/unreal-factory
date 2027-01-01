@@ -6,7 +6,7 @@ const LEAF_COUNT = 12;
 const LEAF_PALETTE = [0xc7a04b, 0xd6b35b, 0x9fb07a, 0xb98d5a, 0xd2c07a];
 
 /**
- * 风效果：读取 WeatherSystem 共享的风场（含阵风），驱动景观中声明为
+ * 风效果：读取 WeatherEffects 共享的风场（含阵风），驱动景观中声明为
  * windResponsive 的通用对象——树木整体轻摆、单株花卉摇曳、实例化草丛倾斜，
  * 并在风力足够时生成少量飘动树叶粒子。
  *

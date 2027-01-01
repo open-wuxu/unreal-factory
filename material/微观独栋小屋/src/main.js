@@ -16,20 +16,18 @@ import { LandscapeRegistry } from "./landscapes/LandscapeRegistry.js";
  * - LandscapeRegistry / LandscapeBase / CottageLandscape：景观几何、原始材质与环境响应声明
  * - RenderManager：渲染器、阴影、色调映射与窗口尺寸
  * - SceneManager：场景生命周期、景观切换、资源释放与系统挂载
- * - EnvironmentManager：environment 配置 + LightingSystem + WeatherSystem + SurfaceRegistry
+ * - EnvironmentManager：统一协调地理 / 时间 / 天文 / 气候 / 气象 / 水文 / 光照 / 天气效果 / 表面材质
  * - CameraController：正交相机、包围盒自适应取景、OrbitControls 与自动环绕
- * - GUIController：自定义 HTML 环境控制面板
+ * - GUIController + Compass + EnvironmentDashboard：控制面板与场景外围信息
  *
- * 调试入口：window.__app（renderer / scene / camera / environmentManager / sceneManager /
- * cameraController / registry / gui / switchLandscape / fastForward）
+ * 调试入口：window.__app（兼容旧名 window.__cottage）
  */
-
 function showFallback() {
   const fallback = document.getElementById("fallback");
   if (fallback) fallback.hidden = false;
   const canvas = document.getElementById("scene");
   if (canvas) canvas.hidden = true;
-  document.querySelectorAll(".hud, .panel-toggle, .env-panel, .hint").forEach((el) => {
+  document.querySelectorAll(".hud, .panel-toggle, .env-panel, .hint, .dashboard, .compass").forEach((el) => {
     el.hidden = true;
   });
 }
@@ -76,6 +74,7 @@ function init() {
   });
 
   sceneManager.bind({ environmentManager, cameraController });
+  environmentManager.onFramingDirty = () => sceneManager.refreshFraming();
 
   function switchLandscape(id) {
     return sceneManager.mountLandscape(id);
@@ -84,7 +83,10 @@ function init() {
   // 首个景观：挂载后由环境与相机服务自动取景
   switchLandscape(SCENE_CONFIG.defaultLandscape);
 
-  // ---------- 控制面板 ----------
+  // 初始化一次视觉层，让首帧光照 / 天气 / 表面状态与统一状态一致
+  environmentManager.update(0);
+
+  // ---------- 控制面板 + 指南针 + 仪表盘 ----------
   gui = new GUIController({
     registry,
     sceneManager,
@@ -113,9 +115,10 @@ function init() {
     environmentManager.update(delta);
     cameraController.update(delta);
     sceneManager.update(delta, {
-      config: environmentManager.config,
-      wind: environmentManager.weather.windField,
+      environment: environmentManager.getState(),
+      wind: environmentManager.weatherEffects.windField,
     });
+    gui.tick(delta);
     renderManager.render(scene, cameraController.camera);
   });
 

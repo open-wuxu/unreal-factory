@@ -2,12 +2,14 @@ import * as THREE from "three";
 
 /**
  * 通用环境表面材质：包装任意 MeshStandardMaterial，通过 onBeforeCompile 在片元阶段
- * 混合雨水湿润、霜冻与积雪效果。
+ * 混合雨水湿润、凝露、季节色、霜冻与积雪效果。
  *
  * - 湿润：压低粗糙度、略微加深底色
+ * - 凝露：朝上表面轻微变暗并显著降低粗糙度（细微高光）
+ * - 季节：按季节色与季节强度混合植被底色（不影响非植被表面）
  * - 霜冻：朝上表面轻微泛白并偏冷色调（比积雪轻薄）
- * - 积雪：仅覆盖法线朝上的表面，强度 0~1 连续可调
- * - 不改变原始景观几何体；三个强度归零时着色结果与原始材质完全一致
+ * - 积雪：仅覆盖法线朝上的表面与贴地低矮物体，强度 0~1 连续可调
+ * - 不改变原始景观几何体；所有强度归零时着色结果与原始材质完全一致
  * - 所有效果由 uniform 驱动，完全与具体景观、对象名称、坐标无关
  */
 
@@ -32,10 +34,14 @@ varying vec3 vEnvWorldPos;
 uniform float uEnvWet;
 uniform float uEnvSnow;
 uniform float uEnvFrost;
+uniform float uEnvDew;
+uniform float uEnvSeason;
 uniform float uEnvGroundY;
 uniform vec3 uEnvCaps;
+uniform vec3 uEnvCaps2;
 uniform vec3 uEnvSnowColor;
 uniform vec3 uEnvFrostColor;
+uniform vec3 uEnvSeasonColor;
 
 float envHash21( vec2 p ) {
   p = fract( p * vec2( 123.34, 456.21 ) );
@@ -63,9 +69,18 @@ float envPatch = envValueNoise( vEnvWorldPos.xz * 2.4 + vEnvWorldPos.y * 1.6 );
 float envWetAmt = clamp( uEnvWet, 0.0, 1.0 ) * uEnvCaps.x;
 float envSnowAmt = clamp( uEnvSnow, 0.0, 1.0 ) * uEnvCaps.y;
 float envFrostAmt = clamp( uEnvFrost, 0.0, 1.0 ) * uEnvCaps.z;
+float envDewAmt = clamp( uEnvDew, 0.0, 1.0 ) * uEnvCaps2.x;
+float envSeasonAmt = clamp( uEnvSeason, 0.0, 1.0 ) * uEnvCaps2.y;
+
+// 季节色：仅作用于声明为 seasonal 的植被材质
+diffuseColor.rgb = mix( diffuseColor.rgb, uEnvSeasonColor, envSeasonAmt );
 
 // 湿润：加深底色，朝上表面更明显
 diffuseColor.rgb *= mix( 1.0, 0.76, envWetAmt * ( 0.45 + 0.55 * smoothstep( -0.05, 0.65, envUp ) ) );
+
+// 凝露：朝上表面的细微冷调高光底色
+float envDewMask = smoothstep( 0.0, 0.7, envUp ) * ( 0.6 + 0.4 * envPatch );
+diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.9 + uEnvFrostColor * 0.12, envDewAmt * envDewMask * 0.5 );
 
 // 霜冻：轻薄冷调泛白，主要附着在朝上或斜向上的表面
 float envFrostMask = smoothstep( -0.12, 0.55, envUp ) * ( 0.55 + 0.45 * envPatch );
@@ -83,16 +98,17 @@ diffuseColor.rgb = mix( diffuseColor.rgb, uEnvSnowColor * ( 0.92 + 0.08 * envPat
 const FRAGMENT_ROUGHNESS_INJECT = /* glsl */ `
 #include <roughnessmap_fragment>
 roughnessFactor = mix( roughnessFactor, 0.3, clamp( envWetAmt * 0.65, 0.0, 0.7 ) );
-roughnessFactor = mix( roughnessFactor, 0.85, envSnowCover * 0.9 );
+roughnessFactor = mix( roughnessFactor, 0.12, clamp( envDewAmt * envDewMask * 0.7, 0.0, 0.75 ) );
 roughnessFactor = mix( roughnessFactor, 0.45, clamp( envFrostAmt * envFrostMask * 0.6, 0.0, 0.7 ) );
+roughnessFactor = mix( roughnessFactor, 0.85, envSnowCover * 0.9 );
 `;
 
-const PROGRAM_CACHE_KEY = "env-surface-v1";
+const PROGRAM_CACHE_KEY = "env-surface-v2";
 
 export class EnvironmentMaterial {
   /**
    * @param {THREE.MeshStandardMaterial} originalMaterial
-   * @param {{ wettable?: boolean, snowable?: boolean, frostable?: boolean }} capabilities
+   * @param {{ wettable?: boolean, snowable?: boolean, frostable?: boolean, dewable?: boolean, seasonal?: boolean }} capabilities
    */
   constructor(originalMaterial, capabilities = {}) {
     this.original = originalMaterial;
@@ -100,12 +116,16 @@ export class EnvironmentMaterial {
       wettable: Boolean(capabilities.wettable),
       snowable: Boolean(capabilities.snowable),
       frostable: Boolean(capabilities.frostable),
+      dewable: Boolean(capabilities.dewable),
+      seasonal: Boolean(capabilities.seasonal),
     };
 
     this.uniforms = {
       uEnvWet: { value: 0 },
       uEnvSnow: { value: 0 },
       uEnvFrost: { value: 0 },
+      uEnvDew: { value: 0 },
+      uEnvSeason: { value: 0 },
       uEnvGroundY: { value: 0 },
       uEnvCaps: {
         value: new THREE.Vector3(
@@ -114,8 +134,16 @@ export class EnvironmentMaterial {
           this.capabilities.frostable ? 1 : 0,
         ),
       },
+      uEnvCaps2: {
+        value: new THREE.Vector3(
+          this.capabilities.dewable ? 1 : 0,
+          this.capabilities.seasonal ? 1 : 0,
+          0,
+        ),
+      },
       uEnvSnowColor: { value: new THREE.Color(0xf4f7fb) },
       uEnvFrostColor: { value: new THREE.Color(0xdde9f2) },
+      uEnvSeasonColor: { value: new THREE.Color(0x7f9d77) },
     };
 
     const material = originalMaterial.clone();
@@ -157,17 +185,29 @@ export class EnvironmentMaterial {
     if (this.capabilities.frostable) this.uniforms.uEnvFrost.value = THREE.MathUtils.clamp(value, 0, 1);
   }
 
+  setDew(value) {
+    if (this.capabilities.dewable) this.uniforms.uEnvDew.value = THREE.MathUtils.clamp(value, 0, 1);
+  }
+
+  /** 设置季节混合强度与目标颜色（仅对 seasonal 材质生效）。 */
+  setSeason(color, strength) {
+    if (!this.capabilities.seasonal) return;
+    this.uniforms.uEnvSeason.value = THREE.MathUtils.clamp(strength, 0, 1);
+    if (color?.isColor) this.uniforms.uEnvSeasonColor.value.copy(color);
+  }
+
   /** 当前景观地面高度（世界 Y），用于让低矮物体与墙脚自然积雪。 */
   setGroundY(value) {
     this.uniforms.uEnvGroundY.value = Number.isFinite(value) ? value : 0;
   }
 
-  /** 当前三个效果的实际强度（受能力位限制）。 */
   getEffects() {
     return {
       wetness: this.uniforms.uEnvWet.value,
       snow: this.uniforms.uEnvSnow.value,
       frost: this.uniforms.uEnvFrost.value,
+      dew: this.uniforms.uEnvDew.value,
+      season: this.uniforms.uEnvSeason.value,
     };
   }
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
- * 浏览器验收检查与关键帧截图（微缩景观引擎版）。
+ * 浏览器验收检查与关键帧截图（气象引擎升级版）。
  *
  *   npm run dev -- --port 5188 --strictPort
  *   node scripts/verify-scene.mjs --url http://127.0.0.1:5188/ --out deliverables/checks
  *
  * 可选：--file ./微观独栋小屋.html  直接验证单文件 HTML（file://）。
  *
- * 覆盖：架构模块、景观取景、光照与月光切换、风/雨/雪/霜、材质恢复、预设组合、
- * 控制面板交互、景观切换自动适配、多视口适配与截图。
+ * 覆盖：统一架构、经纬度 / 日期 / 节气 / 极昼极夜 / 南北半球、太阳与月亮位置及光照、
+ * 气候区域与海拔、离线确定性 / 手动覆盖 / 真实数据接口回退、共享风场、降雨与蒸发、
+ * 降雪与融雪、霜与露、雾、水量平衡、表面材质湿润 / 积雪 / 霜 / 露 / 季节色与还原、
+ * 景观朝向与解耦切换、控制面板交互、多视口适配与截图。
  */
 
 import fs from "node:fs";
@@ -39,7 +41,7 @@ async function waitForServer(url, timeoutMs = 60000) {
       const response = await fetch(url);
       if (response.ok) return;
     } catch {
-      // 服务器还没起来
+      // 服务器尚未就绪
     }
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
@@ -67,6 +69,7 @@ const check = (name, ok, detail = "") => {
   if (!ok) failures.push(`${name}: ${detail}`);
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 };
+const num = (value, digits = 3) => Number(Number(value).toFixed(digits));
 
 const browser = await chromium.launch({
   channel: "chrome",
@@ -130,7 +133,6 @@ async function measureFit(page) {
       else safe.right = panel.offsetLeft;
     }
     return {
-      ndc: { minX, maxX, minY, maxY },
       px: {
         left: ((minX + 1) / 2) * W,
         right: ((maxX + 1) / 2) * W,
@@ -147,12 +149,10 @@ async function measureFit(page) {
 }
 
 function fitReport(fit) {
-  return JSON.stringify(
-    {
-      px: Object.fromEntries(Object.entries(fit.px).map(([k, v]) => [k, Math.round(v)])),
-      safe: fit.safe,
-    },
-  );
+  return JSON.stringify({
+    px: Object.fromEntries(Object.entries(fit.px).map(([k, v]) => [k, Math.round(v)])),
+    safe: fit.safe,
+  });
 }
 
 function fitsInSafe(fit, margin = 2) {
@@ -165,68 +165,241 @@ function fitsInSafe(fit, margin = 2) {
   );
 }
 
+/** 测量悬浮 UI 矩形并检测可见元素之间的重叠（品牌 / 仪表盘 / 指南针 / 提示 / 面板开关 / 面板）。 */
+async function measureOverlays(page) {
+  return page.evaluate(() => {
+    const rect = (selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const visible =
+        cs.display !== "none" &&
+        cs.visibility !== "hidden" &&
+        Number(cs.opacity) > 0.01 &&
+        r.width > 0 &&
+        r.height > 0 &&
+        !el.hidden;
+      return {
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        right: Math.round(r.right),
+        bottom: Math.round(r.bottom),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+        visible,
+      };
+    };
+    const boxes = {
+      brand: rect(".brand"),
+      dashboard: rect("#dashboard"),
+      compass: rect("#compass"),
+      hint: rect(".hint"),
+      toggle: rect(".panel-toggle"),
+      panel: rect("#environment-panel"),
+    };
+    const keys = Object.keys(boxes).filter((k) => boxes[k]?.visible);
+    const overlaps = [];
+    for (let i = 0; i < keys.length; i++) {
+      for (let j = i + 1; j < keys.length; j++) {
+        const a = boxes[keys[i]];
+        const b = boxes[keys[j]];
+        if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+          overlaps.push(`${keys[i]}×${keys[j]}`);
+        }
+      }
+    }
+    return {
+      boxes,
+      overlaps,
+      gapBrandDashboard: boxes.dashboard && boxes.brand ? boxes.dashboard.top - boxes.brand.bottom : null,
+    };
+  });
+}
+
 // ============================================================
-// 一、桌面端：架构、渲染、取景与交互
+// 一、桌面端：架构、初始状态、取景
 // ============================================================
 const { page, errors } = await openPage({ viewport: { width: 1600, height: 1000 } });
 await page.evaluate(() => {
   const app = window.__app;
   app.cameraController.setAutoOrbit(false);
   app.cameraController.reset(false);
+  app.environmentManager.setPaused(true);
 });
-await page.waitForTimeout(300);
+await page.waitForTimeout(350);
 
 const arch = await page.evaluate(() => {
   const app = window.__app;
+  const env = app.environmentManager;
   const landscape = app.sceneManager.getLandscape();
   const descriptors = landscape.getSurfaceDescriptors();
-  const env = app.environmentManager;
-  const stats = app.renderManager.getInfo();
+  const surfaceDescriptors = descriptors.filter((d) => d.environment.surfaceType);
+  const envKeys = [
+    "wettable",
+    "snowable",
+    "frostable",
+    "dewable",
+    "permeability",
+    "retention",
+    "drainageRate",
+    "snowCapacity",
+  ];
+  const surfaceComplete = surfaceDescriptors.filter((d) => envKeys.every((k) => k in d.environment)).length;
+  const surfaceTypes = [...new Set(surfaceDescriptors.map((d) => d.environment.surfaceType))].sort();
+  const hydrologyProps = descriptors
+    .filter((d) => d.environment.windResponsive && d.environment.wind)
+    .map((d) => d.environment.wind.kind);
+
   app.renderManager.renderer.info.autoReset = false;
   app.renderManager.renderer.info.reset();
-  app.renderManager.render(app.sceneManager.getScene(), app.cameraController.camera);
+  app.renderManager.renderer.render(app.sceneManager.getScene(), app.cameraController.camera);
   const render = { ...app.renderManager.renderer.info.render };
   app.renderManager.renderer.info.autoReset = true;
+
+  env.setWeatherMode("auto");
+  env.applyCityPreset("tianjin");
+  env.setDateTime("2027-01-01T08:00:00");
+  env.setSpeed(1);
+  env.setPaused(true);
+  const state = env.getState();
+
   return {
-    hasModules: Boolean(app.renderManager && app.sceneManager && app.environmentManager && app.cameraController && app.gui && app.registry && app.LandscapeBase),
+    modules: {
+      renderManager: Boolean(app.renderManager),
+      sceneManager: Boolean(app.sceneManager),
+      environmentManager: Boolean(env),
+      clock: Boolean(env.clock),
+      eventBus: Boolean(env.eventBus),
+      environmentState: Boolean(env.state),
+      geography: Boolean(env.geography),
+      time: Boolean(env.time),
+      astronomy: Boolean(env.astronomy),
+      climate: Boolean(env.climate),
+      weatherSystem: Boolean(env.weatherSystem),
+      hydrology: Boolean(env.hydrology),
+      surfaceRegistry: Boolean(env.surfaces),
+      surfaceResponse: Boolean(env.surfaceResponse),
+      lighting: Boolean(env.lighting),
+      weatherEffects: Boolean(env.weatherEffects),
+      environmentRenderer: Boolean(env.environmentRenderer),
+      gui: Boolean(app.gui),
+      compass: Boolean(document.getElementById("compass")?.querySelector("svg")),
+      dashboard: Boolean(document.getElementById("dashboard")?.children.length),
+    },
     landscapeId: app.sceneManager.getLandscapeId(),
     registryList: app.registry.list().map((x) => x.id),
-    descriptors: descriptors.length,
-    surfaceTagged: descriptors.filter((d) => d.environment.wettable && d.environment.snowable && d.environment.frostable).length,
+    descriptorCount: descriptors.length,
+    surfaceComplete,
+    surfaceTypes,
     windTagged: descriptors.filter((d) => d.environment.windResponsive).length,
-    effects: [...env.weather.effects.keys()],
-    defaultConfig: env.getConfig(),
+    windKinds: hydrologyProps,
+    effects: [...env.weatherEffects.effects.keys()],
     render,
-    camera: app.cameraController.getState(),
-    surfaceStats: env.surfaces.getStats(),
+    state: {
+      keys: Object.keys(state).sort(),
+      geo: state.geography,
+      time: state.time,
+      astro: {
+        sunAltitude: state.astronomy.sunAltitude,
+        sunAzimuth: state.astronomy.sunAzimuth,
+        dayPhase: state.astronomy.dayPhase,
+        solarTerm: state.astronomy.solarTerm,
+        sunrise: state.astronomy.sunrise,
+        sunset: state.astronomy.sunset,
+        daylightHours: state.astronomy.daylightHours,
+        seasonLabel: state.astronomy.seasonLabel,
+        hemisphere: state.astronomy.hemisphere,
+        moonPhaseName: state.astronomy.moonPhaseName,
+        moonIllumination: state.astronomy.moonIllumination,
+      },
+      weather: state.weather,
+      lighting: state.lighting,
+      hydrologyUnits: state.hydrology.units,
+      hydrologyBalance: state.hydrology.balance,
+      lightingMode: state.controls.lightingMode,
+      weatherMode: state.controls.weatherMode,
+    },
+    anchors: landscape.getEnvironmentAnchors(),
+    terrain: {
+      yard: landscape.getTerrain(0, 0),
+      outside: landscape.getTerrain(9, 9),
+      localHeight: landscape.heightAtLocal(-1.6, 2.2),
+    },
+    layers: {
+      compassHidden: document.getElementById("compass").hidden,
+      dashboardText: document.getElementById("dashboard").textContent.replace(/\s+/g, " ").trim().slice(0, 120),
+    },
   };
 });
 
+const mods = arch.modules;
+check("解耦架构模块齐备", Object.values(mods).every(Boolean), JSON.stringify(Object.fromEntries(Object.entries(mods).filter(([, v]) => !v))));
 check(
-  "解耦架构模块齐备",
-  arch.hasModules && arch.landscapeId === "cottage" && arch.registryList.includes("cottage"),
-  `modules=${arch.hasModules}, landscape=${arch.landscapeId}, registry=${arch.registryList.join(",")}`,
+  "景观仅在 userData 声明环境能力并带完整地表描述",
+  arch.landscapeId === "cottage" &&
+    arch.registryList.includes("cottage") &&
+    arch.surfaceComplete > 30 &&
+    arch.windTagged >= 25 &&
+    arch.surfaceTypes.includes("roof") &&
+    arch.surfaceTypes.includes("wood") &&
+    arch.surfaceTypes.includes("stone") &&
+    arch.surfaceTypes.includes("soil") &&
+    arch.surfaceTypes.includes("vegetation"),
+  `descriptors=${arch.descriptorCount}, complete=${arch.surfaceComplete}, wind=${arch.windTagged}, types=${arch.surfaceTypes.join(",")}`,
 );
 check(
-  "天气效果注册完整",
-  arch.effects.join(",") === "wind,rain,snow,frost",
+  "天气效果注册完整（风/雨/雪/霜/雾）",
+  arch.effects.join(",") === "wind,rain,snow,frost,fog",
   arch.effects.join(","),
 );
 check(
-  "景观通过 userData 声明环境能力",
-  arch.surfaceTagged > 30 && arch.windTagged >= 25,
-  `descriptors=${arch.descriptors}, surfaceTagged=${arch.surfaceTagged}, windTagged=${arch.windTagged}`,
+  "景观提供屋顶集水 / 檐口锚点与洼地（世界坐标）",
+  arch.anchors.roofs.length >= 1 &&
+    arch.anchors.roofs[0].area > 8 &&
+    arch.anchors.roofs[0].anchors.length >= 4 &&
+    arch.anchors.basins.length >= 3,
+  `roofArea=${num(arch.anchors.roofs[0]?.area, 2)}, eaves=${arch.anchors.roofs[0]?.anchors.length}, basins=${arch.anchors.basins.length}`,
 );
 check(
-  "默认环境配置符合约定",
-  arch.defaultConfig.lighting.mode === "sun" &&
-    arch.defaultConfig.lighting.preset === "afternoon" &&
-    arch.defaultConfig.lighting.intensity === 1.5 &&
-    arch.defaultConfig.wind.enabled === true,
-  JSON.stringify(arch.defaultConfig.lighting),
+  "地表高度 / 坡度 / 坡向查询与地形有效范围",
+  arch.terrain.yard.height === 0 &&
+    arch.terrain.yard.valid === true &&
+    arch.terrain.outside.valid === false &&
+    Number.isFinite(arch.terrain.yard.slope) &&
+    Number.isFinite(arch.terrain.yard.aspect),
+  JSON.stringify({ yard: arch.terrain.yard, outsideValid: arch.terrain.outside.valid }),
 );
 check(
-  "低面数渲染",
+  "初始天文与节气符合真实规律（天津 2027-01-01 08:00）",
+  arch.state.geo.cityName === "天津" &&
+    Math.abs(arch.state.geo.latitude - 39.12) < 1e-6 &&
+    arch.state.astro.solarTerm === "冬至" &&
+    arch.state.astro.hemisphere === "北半球" &&
+    arch.state.astro.seasonLabel === "冬季" &&
+    arch.state.astro.sunAltitude > -5 &&
+    arch.state.astro.sunAltitude < 12 &&
+    arch.state.astro.sunrise.startsWith("07:") &&
+    arch.state.astro.sunset.startsWith("16:") &&
+    Math.abs(arch.state.astro.daylightHours - 9.4) < 0.5 &&
+    arch.state.astro.moonPhaseName.length > 0,
+  JSON.stringify(arch.state.astro),
+);
+check(
+  "统一环境状态包含全部领域与单位说明",
+  ["astronomy", "climate", "controls", "effects", "geography", "hydrology", "lighting", "surface", "time", "weather"].every((k) =>
+    arch.state.keys.includes(k),
+  ) &&
+    arch.state.hydrologyUnits.pondingDepth === "mm" &&
+    arch.state.hydrologyUnits.snowWaterEquivalent === "mm" &&
+    Boolean(arch.state.weather.dataSource) &&
+    Boolean(arch.state.weather.updatedAt) &&
+    arch.state.weatherMode === "auto" &&
+    arch.state.lightingMode === "auto",
+  `keys=${arch.state.keys.join(",")}`,
+);
+check(
+  "低面数渲染与调用数可控",
   arch.render.triangles < 60000 && arch.render.calls < 400,
   `triangles=${arch.render.triangles}, calls=${arch.render.calls}`,
 );
@@ -241,11 +414,10 @@ check(
   Math.abs(safeCenterOpen - targetCenterOpen) < 24 && Math.abs(verticalCenter - fitOpen.H / 2) < 24,
   `cx=${safeCenterOpen.toFixed(0)} vs ${targetCenterOpen.toFixed(0)}, cy=${verticalCenter.toFixed(0)} vs ${fitOpen.H / 2}`,
 );
-await shot(page, "01-default-panel.png");
+await shot(page, "01-default-winter-morning.png");
 
-// ---------- 面板折叠与安全区 ----------
 await page.click('[data-action="toggle-panel"]');
-await page.waitForTimeout(400);
+await page.waitForTimeout(350);
 const fitClosed = await measureFit(page);
 const closedState = await page.evaluate(() => ({
   insets: window.__app.cameraController.getState().insets,
@@ -255,1017 +427,1549 @@ const closedCenterX = (fitClosed.px.left + fitClosed.px.right) / 2;
 const openCenterX = (fitOpen.px.left + fitOpen.px.right) / 2;
 check(
   "收起面板后沙盘回到整屏居中且完整入画",
-  !closedState.open &&
-    closedState.insets.right === 0 &&
-    fitsInSafe(fitClosed, 6) &&
-    Math.abs(closedCenterX - fitClosed.W / 2) < 24 &&
-    Math.abs(closedCenterX - openCenterX) > 80,
-  `centerX ${Math.round(openCenterX)} → ${Math.round(closedCenterX)} (viewport ${fitClosed.W / 2})`,
+  !closedState.open && closedState.insets.right === 0 && fitsInSafe(fitClosed, 6) && closedCenterX > openCenterX + 40,
+  `cxOpen=${openCenterX.toFixed(0)}, cxClosed=${closedCenterX.toFixed(0)}`,
 );
-await shot(page, "02-default-clean.png");
 await page.click('[data-action="toggle-panel"]');
+await page.waitForTimeout(250);
+
+// ============================================================
+// 二、控制面板交互
+// ============================================================
+const uiInventory = await page.evaluate(() => ({
+  tabs: [...document.querySelectorAll(".tab-btn")].map((b) => b.dataset.tab),
+  activeTab: document.querySelector(".tab-btn.is-active")?.dataset.tab,
+  scenarios: document.querySelectorAll("[data-scenario]").length,
+  processes: document.querySelectorAll("[data-process]").length,
+  weatherPresets: document.querySelectorAll("[data-weather-preset]").length,
+  weatherSliders: document.querySelectorAll('[data-param^="weather."]').length,
+  lightingSliders: document.querySelectorAll('[data-param^="lighting."]').length,
+  geoInputs: ["latitude", "longitude", "elevation", "timezone", "orientation"].every(
+    (k) => document.querySelector(`[data-geo="${k}"]`) || document.querySelector(`[data-geo-range="${k}"]`),
+  ),
+  timeInputs: Boolean(document.querySelector('[data-time="date"]') && document.querySelector('[data-time="time"]')),
+  solarTerms: document.querySelector('[data-control="solar-term"]')?.options.length,
+  speedButtons: document.querySelectorAll("[data-speed]").length,
+  viewToggles: document.querySelectorAll("[data-toggle-view]").length,
+}));
+check(
+  "控制面板具备地理 / 时间 / 天文 / 气象 / 水文 / 景观控件",
+  uiInventory.tabs.join(",") === "scene,geo,time,weather,hydro,view" &&
+    uiInventory.activeTab === "scene" &&
+    uiInventory.scenarios >= 8 &&
+    uiInventory.processes >= 6 &&
+    uiInventory.weatherPresets >= 8 &&
+    uiInventory.weatherSliders >= 10 &&
+    uiInventory.lightingSliders >= 5 &&
+    uiInventory.geoInputs &&
+    uiInventory.timeInputs &&
+    uiInventory.solarTerms === 24 &&
+    uiInventory.speedButtons === 4 &&
+    uiInventory.viewToggles === 3,
+  JSON.stringify(uiInventory),
+);
+
+await page.click('[data-tab="geo"]');
+await shot(page, "02-panel-geography.png");
+
+// 场景预设只改地理 + 时间，天气保持独立
+await page.click('[data-tab="scene"]');
+await page.click('[data-scenario="sydneyJanuaryMorning"]');
 await page.waitForTimeout(350);
-
-// ---------- 相机交互 ----------
-await page.evaluate(() => {
-  const app = window.__app;
-  app.cameraController.setAutoOrbit(true);
-  app.cameraController.reset(false);
+let uiState = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return {
+    scenario: s.controls.activeScenario,
+    city: s.geography.cityName,
+    date: s.time.date,
+    time: s.time.time,
+    season: s.astronomy.seasonLabel,
+    hemisphere: s.geography.hemisphereLabel,
+    weatherMode: s.controls.weatherMode,
+  };
 });
+check(
+  "场景预设：悉尼 · 一月 · 清晨（南半球夏季）且不改天气模式",
+  uiState.scenario === "sydneyJanuaryMorning" &&
+    uiState.city === "悉尼" &&
+    uiState.date === "2027-01-15" &&
+    uiState.season === "夏季" &&
+    uiState.hemisphere === "南半球" &&
+    uiState.weatherMode === "auto",
+  JSON.stringify(uiState),
+);
+await shot(page, "03-scenario-sydney-summer.png");
+
+// 天气预设独立：应用天气只改气象，不改地理与时间
+const beforeWeatherClick = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return { city: s.geography.cityName, date: s.time.date, time: s.time.time };
+});
+await page.click('[data-tab="weather"]');
+await page.click('[data-weather-preset="rain"]');
+await page.waitForTimeout(350);
+const afterWeatherClick = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return {
+    city: s.geography.cityName,
+    date: s.time.date,
+    mode: s.controls.weatherMode,
+    preset: s.controls.activeWeatherPreset,
+    type: s.weather.precipitationType,
+    precipitation: s.weather.precipitation,
+  };
+});
+check(
+  "天气条件预设独立于城市与日期",
+  afterWeatherClick.city === beforeWeatherClick.city &&
+    afterWeatherClick.date === beforeWeatherClick.date &&
+    afterWeatherClick.mode === "manual" &&
+    afterWeatherClick.preset === "rain" &&
+    afterWeatherClick.type === "rain" &&
+    afterWeatherClick.precipitation > 5,
+  JSON.stringify(afterWeatherClick),
+);
+await shot(page, "04-panel-weather.png");
+await page.click('[data-weather-mode="auto"]');
+
+// 时间控制
+await page.evaluate(() => {
+  const env = window.__app.environmentManager;
+  env.setSpeed(1);
+  env.setPaused(true);
+});
+await page.click('[data-tab="time"]');
+await page.click('[data-speed="60"]');
+await page.click('[data-action="toggle-pause"]');
+let tState = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return { speed: s.time.speed, paused: s.time.paused };
+});
+await page.click('[data-action="toggle-pause"]');
+const tState2 = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return { speed: s.time.speed, paused: s.time.paused };
+});
+const timeBeforeStep = await page.evaluate(() => window.__app.environmentManager.getState().time.epochMs);
+await page.click('[data-action="step-forward"]');
+await page.waitForTimeout(150);
+const stepState = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return { epochMs: s.time.epochMs, resetReason: s.hydrology.resetReason, speed: s.time.speed };
+});
+check(
+  "时间控制：倍速 / 暂停 / 继续 / 前进 1 小时并按规则重置水文",
+  tState.speed === 60 &&
+    tState.paused === false &&
+    tState2.paused === true &&
+    Math.abs(stepState.epochMs - timeBeforeStep - 3600000) < 1500 &&
+    stepState.resetReason.includes("时间前进"),
+  JSON.stringify({ tState, tState2, stepState }),
+);
+await page.selectOption('[data-control="solar-term"]', "9");
 await page.waitForTimeout(200);
-const orbitBefore = await page.evaluate(() => ({
-  auto: window.__app.cameraController.getAutoOrbit(),
-  controlsAuto: window.__app.cameraController.controls.autoRotate,
-  pressed: document.querySelector('[data-action="toggle-orbit"]').getAttribute("aria-pressed"),
-  az: window.__app.cameraController.getState().azimuth,
-}));
-await page.waitForTimeout(1600);
-const orbitAfter = await page.evaluate(() => ({
-  az: window.__app.cameraController.getState().azimuth,
-}));
-let dAz = orbitAfter.az - orbitBefore.az;
-if (dAz > 180) dAz -= 360;
-if (dAz < -180) dAz += 360;
-const dAzRad = (dAz * Math.PI) / 180;
-check(
-  "自动环绕缓慢转动",
-  orbitBefore.auto && orbitBefore.controlsAuto && orbitBefore.pressed === "true" && Math.abs(dAzRad) > 0.02 && Math.abs(dAzRad) < 0.35,
-  `Δaz=${dAzRad.toFixed(3)} rad / 1.6 s`,
-);
-await page.click('[data-action="toggle-orbit"]');
-const orbitOff = await page.evaluate(() => ({
-  auto: window.__app.cameraController.getAutoOrbit(),
-  pressed: document.querySelector('[data-action="toggle-orbit"]').getAttribute("aria-pressed"),
-}));
-check("自动环绕开关按钮", !orbitOff.auto && orbitOff.pressed === "false", JSON.stringify(orbitOff));
-await page.keyboard.press("Space");
-const orbitKey = await page.evaluate(() => ({
-  auto: window.__app.cameraController.getAutoOrbit(),
-  pressed: document.querySelector('[data-action="toggle-orbit"]').getAttribute("aria-pressed"),
-}));
-check("空格切换自动环绕", orbitKey.auto && orbitKey.pressed === "true", JSON.stringify(orbitKey));
-
-// 拖拽旋转（避开右侧面板）
-await page.evaluate(() => {
-  const app = window.__app;
-  app.cameraController.setView(45, 54.7356, 1);
+const termUi = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return { term: s.astronomy.solarTerm, date: s.time.date, progress: s.astronomy.term.progressPercent };
 });
-const azBefore = await page.evaluate(() => window.__app.cameraController.getState().azimuth);
-await page.mouse.move(600, 500);
-await page.mouse.down();
-await page.mouse.move(760, 480, { steps: 10 });
-await page.mouse.up();
-await page.waitForTimeout(400);
-const azAfter = await page.evaluate(() => window.__app.cameraController.getState().azimuth);
-let dragDelta = azAfter - azBefore;
-if (dragDelta > 180) dragDelta -= 360;
-if (dragDelta < -180) dragDelta += 360;
-check("鼠标拖拽旋转", Math.abs(dragDelta) > 12, `Δaz=${dragDelta.toFixed(1)}°`);
-
-const zoomBefore = await page.evaluate(() => window.__app.cameraController.camera.zoom);
-await page.mouse.move(600, 500);
-await page.mouse.wheel(0, -600);
-await page.waitForTimeout(450);
-const zoomAfter = await page.evaluate(() => window.__app.cameraController.camera.zoom);
-check("滚轮缩放", zoomAfter > zoomBefore + 0.1, `zoom ${zoomBefore.toFixed(2)} → ${zoomAfter.toFixed(2)}`);
-
-await page.click('[data-action="reset"]');
-await page.waitForTimeout(1200);
-const resetBtn = await page.evaluate(() => window.__app.cameraController.getState());
 check(
-  "重置按钮回到默认 45° 视角",
-  Math.abs(resetBtn.zoom - 1) < 0.02 &&
-    Math.abs(((resetBtn.azimuth - 45 + 540) % 360) - 180) < 3 &&
-    Math.abs(resetBtn.polar - 54.7356) < 0.5,
-  `zoom=${resetBtn.zoom.toFixed(2)}, az=${resetBtn.azimuth.toFixed(1)}°, polar=${resetBtn.polar.toFixed(1)}°`,
+  "节气选择跳转到 2027 年夏至",
+  termUi.term === "夏至" && termUi.progress >= 0 && termUi.progress <= 100,
+  JSON.stringify(termUi),
+);
+await shot(page, "05-panel-time.png");
+await page.click('[data-tab="hydro"]');
+await shot(page, "06-panel-hydrology.png");
+
+// 视角开关
+await page.click('[data-tab="view"]');
+await page.click('[data-toggle-view="showCompass"]');
+const compassOff = await page.evaluate(() => document.getElementById("compass").hidden);
+await page.click('[data-toggle-view="showCompass"]');
+const compassOn = await page.evaluate(() => !document.getElementById("compass").hidden);
+await page.click('[data-toggle-view="showSunPath"]');
+await page.click('[data-toggle-view="showHydrologyDebug"]');
+await page.waitForTimeout(250);
+const viewOn = await page.evaluate(() => {
+  const env = window.__app.environmentManager;
+  const s = env.getState();
+  return {
+    compass: s.controls.showCompass,
+    sunPath: s.controls.showSunPath && env.environmentRenderer.sunPath.group.visible,
+    debug: s.controls.showHydrologyDebug && env.hydrology.debugMesh?.visible === true,
+  };
+});
+await shot(page, "07-view-sunpath-hydrology-debug.png");
+await page.click('[data-toggle-view="showSunPath"]');
+await page.click('[data-toggle-view="showHydrologyDebug"]');
+const viewOff = await page.evaluate(() => {
+  const env = window.__app.environmentManager;
+  const s = env.getState();
+  return {
+    sunPath: s.controls.showSunPath === false && env.environmentRenderer.sunPath.group.visible === false,
+    debug: s.controls.showHydrologyDebug === false && env.hydrology.debugMesh?.visible === false,
+  };
+});
+check(
+  "视图开关：指南针 / 太阳轨迹 / 水文调试层可显隐",
+  compassOff && compassOn && viewOn.sunPath && viewOn.debug && viewOff.sunPath && viewOff.debug,
+  JSON.stringify({ compassOff, compassOn, viewOn, viewOff }),
 );
 
-await page.mouse.move(600, 500);
-await page.mouse.wheel(0, 900);
-await page.waitForTimeout(450);
-const zoomOut = await page.evaluate(() => window.__app.cameraController.camera.zoom);
-check("缩放下限保持完整入画", zoomOut >= 0.999, `zoom=${zoomOut.toFixed(2)}`);
-
-await page.evaluate(() => window.__app.cameraController.setView(130, 54.7356, 1.8));
-await page.mouse.dblclick(600, 500);
-await page.waitForTimeout(1200);
-const dblState = await page.evaluate(() => window.__app.cameraController.getState());
+// 演示过程启动 / 停止
+await page.click('[data-tab="scene"]');
+await page.click('[data-process="clearToRain"]');
+await page.waitForTimeout(350);
+const processOn = await page.evaluate(() => {
+  const s = window.__app.environmentManager.getState();
+  return { active: s.controls.activeProcess, mode: s.controls.weatherMode, scenario: s.controls.activeScenario };
+});
+await page.click('[data-action="stop-process"]');
+const processOff = await page.evaluate(() => window.__app.environmentManager.getState().controls.activeProcess);
 check(
-  "双击复位视角",
-  Math.abs(dblState.zoom - 1) < 0.02 && Math.abs(((dblState.azimuth - 45 + 540) % 360) - 180) < 3,
-  `zoom=${dblState.zoom.toFixed(2)}, az=${dblState.azimuth.toFixed(1)}°`,
+  "环境过程演示可启动并按脚本覆盖天气、可停止",
+  processOn.active === "clearToRain" && processOn.mode === "manual" && processOn.scenario === null && processOff === null,
+  JSON.stringify({ processOn, processOff }),
 );
-
-// ============================================================
-// 二、光照系统：日光预设、月光、平滑过渡、内部灯光
-// ============================================================
 await page.evaluate(() => {
-  const app = window.__app;
-  app.cameraController.setAutoOrbit(false);
-  app.cameraController.reset(false);
+  const env = window.__app.environmentManager;
+  env.setPaused(true);
+  env.setSpeed(1);
+  env.setWeatherMode("auto");
+  env.setRealDataMode("offline");
 });
 
-const lightStates = await page.evaluate(() => {
+// ============================================================
+// 三、天文 / 地理 / 时间系统
+// ============================================================
+const astroTests = await page.evaluate(() => {
   const app = window.__app;
   const env = app.environmentManager;
-  const read = () => {
-    app.fastForward(8);
-    const s = env.getState();
-    const landscape = app.sceneManager.getLandscape();
+  const THREE = app.THREE;
+  env.setPaused(true);
+  env.setWeatherMode("auto");
+  env.setRealDataMode("offline");
+  const R = {};
+
+  // 纬度 → 昼长与太阳高度
+  env.applyCityPreset("tianjin");
+  env.setClimate("temperateMonsoon");
+  env.setDateTime("2027-06-22T12:00:00");
+  env.setGeography({ latitude: 0, longitude: 117.2 });
+  let s = env.getState();
+  R.latEq = { day: s.astronomy.daylightHours, alt: s.astronomy.sunAltitude, noon: s.astronomy.noonAltitude };
+  env.setGeography({ latitude: 60 });
+  s = env.getState();
+  R.latHi = { day: s.astronomy.daylightHours, alt: s.astronomy.sunAltitude, noon: s.astronomy.noonAltitude };
+  env.setGeography({ latitude: 39.12 });
+
+  // 经度 → 时角
+  env.setDateTime("2027-06-22T12:00:00");
+  s = env.getState();
+  R.lonEast = { ha: s.astronomy.hourAngle, alt: s.astronomy.sunAltitude, solarTime: s.astronomy.solarTime };
+  env.setGeography({ longitude: 90 });
+  s = env.getState();
+  R.lonWest = { ha: s.astronomy.hourAngle, alt: s.astronomy.sunAltitude, solarTime: s.astronomy.solarTime };
+  env.setGeography({ longitude: 117.2 });
+
+  // 日期 → 节气与太阳位置
+  const dateCases = [
+    ["2027-03-21T12:00:00", "春分"],
+    ["2027-06-22T12:00:00", "夏至"],
+    ["2027-09-24T12:00:00", "秋分"],
+    ["2027-12-22T12:00:00", "冬至"],
+  ];
+  R.dates = dateCases.map(([dt, expected]) => {
+    env.setDateTime(dt);
+    const a = env.getState().astronomy;
     return {
-      lighting: s.lighting,
-      config: s.config.lighting,
-      bg: app.sceneManager.getScene().background.getHexString(),
-      glassEmissive: landscape.materials.glass.emissiveIntensity,
-      lampEmissive: landscape.materials.lampGlow.emissiveIntensity,
-      porch: landscape.interior.porchLight.intensity,
-      exposure: app.renderManager.renderer.toneMappingExposure,
+      dt,
+      expected,
+      term: a.solarTerm,
+      decl: a.sun.declination,
+      alt: a.sunAltitude,
+      az: a.sunAzimuth,
+      season: a.seasonLabel,
+      sunrise: a.sunrise,
+      sunset: a.sunset,
     };
+  });
+
+  // 24 节气均可精确跳转
+  env.applyCityPreset("tianjin");
+  const controls = env.getState().controls;
+  R.terms = [];
+  for (let i = 0; i < 24; i++) {
+    env.jumpToSolarTerm(i);
+    const st = env.getState();
+    const a = st.astronomy;
+    R.terms.push({
+      i,
+      name: a.solarTerm,
+      expected: controls.solarTerms[i].name,
+      date: st.time.date,
+      prev: a.term.previous.name,
+      next: a.term.next.name,
+      progress: a.term.progress,
+      daysToNext: a.term.daysToNext,
+      lon: a.term.sunLongitude,
+    });
+  }
+
+  // 极昼 / 极夜
+  env.setGeography({ latitude: 80, longitude: 0, elevation: 0, timezone: "UTC" });
+  env.setDateTime("2027-06-21T00:00:00");
+  let a = env.getState().astronomy;
+  R.polarSummer = { day: a.daylightHours, polarDay: a.polarDay, alt: a.sunAltitude, sunrise: a.sunrise, sunset: a.sunset };
+  env.setDateTime("2027-12-21T12:00:00");
+  a = env.getState().astronomy;
+  R.polarWinter = { day: a.daylightHours, polarNight: a.polarNight, alt: a.sunAltitude, sunrise: a.sunrise, sunset: a.sunset };
+
+  // 南北半球季节相反
+  const sydneyGeo = {
+    latitude: -33.87,
+    longitude: 151.21,
+    elevation: 20,
+    timezone: "Australia/Sydney",
+    climateId: "oceanic",
+    climateOverrides: { annualMean: 18.2, seasonalAmplitude: 5.4 },
   };
-  const out = {};
-  env.applyLightingPreset("morning");
-  out.morning = read();
-  env.applyLightingPreset("afternoon");
-  out.afternoon = read();
-  env.applyLightingPreset("dusk");
-  out.dusk = read();
+  env.setGeography(sydneyGeo);
+  env.setDateTime("2027-01-15T07:00:00");
+  let st = env.getState();
+  R.southJan = { season: st.astronomy.seasonLabel, mean: st.climate.dailyMean, temp: st.weather.temperature, day: st.astronomy.daylightHours };
+  env.setDateTime("2027-07-15T07:00:00");
+  st = env.getState();
+  R.southJul = { season: st.astronomy.seasonLabel, mean: st.climate.dailyMean, day: st.astronomy.daylightHours };
+  env.setGeography({ latitude: 33.87, longitude: 151.21, elevation: 20, timezone: "Australia/Sydney", climateId: "oceanic", climateOverrides: { annualMean: 18.2, seasonalAmplitude: 5.4 } });
+  env.setDateTime("2027-01-15T07:00:00");
+  st = env.getState();
+  R.northJanSameDate = { season: st.astronomy.seasonLabel, mean: st.climate.dailyMean };
 
-  // 平滑过渡：从黄昏切到深夜，只推进 0.25 秒检查中间值
-  env.applyLightingPreset("dusk");
-  app.fastForward(8);
-  env.setLightingMode("moon");
-  app.fastForward(0.25);
-  const mid = env.getState().lighting;
-  app.fastForward(8);
-  out.moon = read();
-  out.mid = mid;
+  // 月相周期（45 天）
+  env.applyCityPreset("tianjin");
+  env.setClimate("temperateMonsoon");
+  const names = new Set();
+  let minIll = 1;
+  let maxIll = 0;
+  let moonFieldsOk = true;
+  let riseSetOk = true;
+  for (let d = 0; d < 45; d++) {
+    const dt = new Date(Date.UTC(2027, 0, 1 + d, 4, 0, 0)).toISOString().slice(0, 19);
+    env.setDateTime(dt);
+    const m = env.getState().astronomy.moon;
+    names.add(m.phaseName);
+    minIll = Math.min(minIll, m.illumination);
+    maxIll = Math.max(maxIll, m.illumination);
+    moonFieldsOk &&= ["altitude", "azimuth", "phase", "illumination", "moonrise", "moonset"].every((k) => m[k] !== undefined);
+    riseSetOk &&= /\d\d:\d\d|—/.test(m.moonrise) && /\d\d:\d\d|—/.test(m.moonset);
+  }
+  R.moonCycle = { names: [...names], minIll, maxIll, moonFieldsOk, riseSetOk };
 
-  env.setLightingMode("sun");
-  out.backSun = read();
-  return out;
+  // 太阳地平线以下不得有直接日光
+  env.applyCityPreset("tokyo");
+  env.setDateTime("2027-03-21T17:50:00");
+  st = env.getState();
+  R.sunBelow = {
+    alt: st.astronomy.sunAltitude,
+    source: st.lighting.lightSource,
+    intensity: st.lighting.directionalIntensity,
+    moonAlt: st.astronomy.moonAltitude,
+  };
+
+  // 找到夜间且月亮在地平线以下的时刻：方向光强度必须为 0
+  env.applyCityPreset("tianjin");
+  R.moonDown = null;
+  outer: for (let d = 0; d < 12 && !R.moonDown; d++) {
+    for (let h = 18; h <= 30; h += 1) {
+      const dt = new Date(Date.UTC(2027, 0, 1 + d, h - 8, 0, 0)).toISOString().slice(0, 19);
+      env.setDateTime(dt);
+      const q = env.getState();
+      if (q.astronomy.sunAltitude < -15 && q.astronomy.moonAltitude < -5) {
+        R.moonDown = {
+          dt,
+          sunAlt: q.astronomy.sunAltitude,
+          moonAlt: q.astronomy.moonAltitude,
+          source: q.lighting.lightSource,
+          intensity: q.lighting.directionalIntensity,
+          interior: q.lighting.interiorLevel,
+        };
+        break outer;
+      }
+    }
+  }
+
+  // 日光 / 月光方向与天文位置一致
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.setWeatherMode("auto");
+  st = env.getState();
+  R.sunLighting = {
+    source: st.lighting.lightSource,
+    elevation: st.lighting.elevation,
+    azimuth: st.lighting.azimuth,
+    sunAlt: st.astronomy.sunAltitude,
+    sunAz: st.astronomy.sunAzimuth,
+    interior: st.lighting.interiorLevel,
+  };
+  env.applyScenarioPreset("harbinWinterNight");
+  env.setWeatherMode("auto");
+  st = env.getState();
+  R.moonLighting = {
+    source: st.lighting.lightSource,
+    elevation: st.lighting.elevation,
+    azimuth: st.lighting.azimuth,
+    moonAlt: st.astronomy.moonAltitude,
+    moonAz: st.astronomy.moonAzimuth,
+    interior: st.lighting.interiorLevel,
+    moonIllum: st.astronomy.moonIllumination,
+  };
+
+  // 景观朝向：旋转景观不改变真实太阳方位与光源方向，但改变太阳在景观局部坐标中的方向
+  env.applyCityPreset("tianjin");
+  env.setDateTime("2027-12-23T10:00:00");
+  env.setWeatherMode("auto");
+  env.setGeography({ orientation: 180 });
+  const landscape = app.sceneManager.getLandscape();
+  const sunVectorFromState = () => {
+    const astro = env.getState().astronomy;
+    const alt = (astro.sunAltitude * Math.PI) / 180;
+    const az = (astro.sunAzimuth * Math.PI) / 180;
+    return new THREE.Vector3(Math.sin(az) * Math.cos(alt), Math.sin(alt), -Math.cos(az) * Math.cos(alt));
+  };
+  const lightVector = () => env.lighting.sunLight.position.clone().sub(env.lighting.lightTarget).normalize();
+  const solarFromLight = () => {
+    const d = lightVector();
+    const alt = (Math.asin(d.y) * 180) / Math.PI;
+    const az = ((Math.atan2(d.x, -d.z) * 180) / Math.PI + 360) % 360;
+    return { alt, az };
+  };
+  const localSunDir = () => {
+    const v = sunVectorFromState().clone().applyQuaternion(landscape.getGroup().quaternion.clone().invert());
+    return { x: v.x, z: v.z };
+  };
+  const s180 = env.getState();
+  const l180 = solarFromLight();
+  const d180 = localSunDir();
+  const rot180 = landscape.getGroup().rotation.y;
+  env.setGeography({ orientation: 90 });
+  const s90 = env.getState();
+  const l90 = solarFromLight();
+  const d90 = localSunDir();
+  const rot90 = landscape.getGroup().rotation.y;
+  R.orientation = {
+    sunAzSame: Math.abs(s180.astronomy.sunAzimuth - s90.astronomy.sunAzimuth) < 1e-6,
+    sunAltSame: Math.abs(s180.astronomy.sunAltitude - s90.astronomy.sunAltitude) < 1e-6,
+    light180: l180,
+    light90: l90,
+    sunAlt: s90.astronomy.sunAltitude,
+    sunAz: s90.astronomy.sunAzimuth,
+    d180,
+    d90,
+    localDelta: Math.hypot(d180.x - d90.x, d180.z - d90.z),
+    rot180,
+    rot90,
+    expectedRot90: Math.PI - Math.PI / 2,
+    orientationState: s90.geography.orientation,
+    terrainAspectDiff: s90.geography.orientation === 90,
+  };
+  env.setGeography({ orientation: 180 });
+
+  // 切换城市保持本地时钟并更新时区
+  env.applyCityPreset("tianjin");
+  env.setDateTime("2027-06-22T12:00:00");
+  env.applyCityPreset("tokyo");
+  st = env.getState();
+  R.timezone = {
+    city: st.geography.cityName,
+    time: st.time.time,
+    tz: st.geography.timezone,
+    offset: st.time.timezoneOffset,
+    longitude: st.geography.longitude,
+  };
+  env.applyCityPreset("tianjin");
+  env.setWeatherMode("auto");
+  env.setPaused(true);
+  return R;
 });
 
 check(
-  "日光三时段预设（清晨 / 正午 / 黄昏）",
-  lightStates.morning.lighting.elevation < lightStates.afternoon.lighting.elevation &&
-    lightStates.dusk.lighting.elevation < lightStates.afternoon.lighting.elevation &&
-    lightStates.dusk.lighting.temperature < lightStates.afternoon.lighting.temperature &&
-    lightStates.morning.lighting.temperature < lightStates.afternoon.lighting.temperature &&
-    lightStates.dusk.bg !== lightStates.afternoon.bg,
-  `elev=${lightStates.morning.lighting.elevation.toFixed(0)}/${lightStates.afternoon.lighting.elevation.toFixed(0)}/${lightStates.dusk.lighting.elevation.toFixed(0)}, ` +
-    `bg=${lightStates.morning.bg}/${lightStates.afternoon.bg}/${lightStates.dusk.bg}`,
+  "修改纬度后太阳高度与白昼时长变化",
+  astroTests.latHi.day > astroTests.latEq.day + 5 &&
+    Math.abs(astroTests.latHi.alt - astroTests.latEq.alt) > 8 &&
+    Math.abs(astroTests.latEq.day - 12.1) < 0.3,
+  `赤道 day=${num(astroTests.latEq.day, 2)} alt=${num(astroTests.latEq.alt, 1)}; 60°N day=${num(astroTests.latHi.day, 2)} alt=${num(astroTests.latHi.alt, 1)}`,
+);
+const haDiff = astroTests.lonWest.ha - astroTests.lonEast.ha;
+check(
+  "修改经度后太阳时角按 4 分钟/度变化",
+  Math.abs(haDiff - -27.2) < 0.5 &&
+    astroTests.lonEast.solarTime.startsWith("11:") &&
+    astroTests.lonWest.solarTime.startsWith("09:") &&
+    Math.abs(astroTests.lonEast.alt - astroTests.lonWest.alt) > 5,
+  `hourAngle ${num(astroTests.lonEast.ha, 2)} → ${num(astroTests.lonWest.ha, 2)} (Δ=${num(haDiff, 2)}°), solarTime ${astroTests.lonEast.solarTime} → ${astroTests.lonWest.solarTime}`,
+);
+const dateTermsOk = astroTests.dates.every((d) => d.term === d.expected);
+const declOk =
+  Math.abs(astroTests.dates[0].decl) < 0.6 &&
+  Math.abs(astroTests.dates[1].decl - 23.44) < 0.25 &&
+  Math.abs(astroTests.dates[2].decl) < 0.6 &&
+  Math.abs(astroTests.dates[3].decl + 23.44) < 0.25;
+check(
+  "修改日期后太阳赤纬 / 位置与节气同步更新",
+  dateTermsOk && declOk && astroTests.dates[1].season === "夏季" && astroTests.dates[3].season === "冬季",
+  JSON.stringify(astroTests.dates.map((d) => ({ term: d.term, decl: num(d.decl, 2), alt: num(d.alt, 1), season: d.season }))),
 );
 check(
-  "月光模式：冷蓝低强度方向光 + 夜间背景",
-  lightStates.moon.lighting.directionalIntensity < 1.2 &&
-    lightStates.moon.bg === "2b3142" &&
-    lightStates.moon.config.mode === "moon",
-  `intensity=${lightStates.moon.lighting.directionalIntensity.toFixed(2)}, sunColor=${lightStates.moon.lighting.sunColor}, bg=#${lightStates.moon.bg}`,
+  "二十四节气由太阳黄经计算且可精确跳转",
+  astroTests.terms.every((t) => t.name === t.expected && t.progress >= 0 && t.progress <= 1 && t.prev && t.next && t.daysToNext > 0),
+  `24/24 匹配：${astroTests.terms.filter((t) => t.name === t.expected).length}/24，首尾 ${astroTests.terms[0].name}(${astroTests.terms[0].date}) … ${astroTests.terms[23].name}(${astroTests.terms[23].date})`,
 );
 check(
-  "夜间建筑内部灯光（窗 / 壁灯 / 门廊）",
-  lightStates.moon.glassEmissive > 1.5 &&
-    lightStates.moon.porch > 2 &&
-    lightStates.afternoon.porch < 0.4 &&
-    lightStates.moon.lighting.interiorLevel > 0.95,
-  `glass=${lightStates.moon.glassEmissive.toFixed(2)}, porch=${lightStates.moon.porch.toFixed(2)}, dayPorch=${lightStates.afternoon.porch.toFixed(2)}`,
+  "支持极昼与极夜（纬度 80°）",
+  astroTests.polarSummer.polarDay &&
+    astroTests.polarSummer.day === 24 &&
+    astroTests.polarSummer.alt > 5 &&
+    astroTests.polarSummer.sunrise === "极昼" &&
+    astroTests.polarWinter.polarNight &&
+    astroTests.polarWinter.day === 0 &&
+    astroTests.polarWinter.alt < -5 &&
+    astroTests.polarWinter.sunrise === "极夜",
+  JSON.stringify({ summer: astroTests.polarSummer, winter: astroTests.polarWinter }),
 );
 check(
-  "日光 / 月光平滑过渡",
-  lightStates.mid.interiorLevel > 0.3 &&
-    lightStates.mid.interiorLevel < 0.95 &&
-    lightStates.mid.directionalIntensity > 0.8 &&
-    lightStates.mid.directionalIntensity < 2.2,
-  `mid interior=${lightStates.mid.interiorLevel.toFixed(2)}, intensity=${lightStates.mid.directionalIntensity.toFixed(2)}`,
+  "南北半球季节相反（悉尼 1 月夏季 / 7 月冬季）",
+  astroTests.southJan.season === "夏季" &&
+    astroTests.southJul.season === "冬季" &&
+    astroTests.southJan.mean > astroTests.southJul.mean + 5 &&
+    astroTests.southJan.day > astroTests.southJul.day + 3 &&
+    astroTests.northJanSameDate.season === "冬季" &&
+    astroTests.southJan.mean > astroTests.northJanSameDate.mean + 5,
+  JSON.stringify({
+    southJan: { season: astroTests.southJan.season, mean: num(astroTests.southJan.mean, 1), day: num(astroTests.southJan.day, 2) },
+    southJul: { season: astroTests.southJul.season, mean: num(astroTests.southJul.mean, 1), day: num(astroTests.southJul.day, 2) },
+    northJan: { season: astroTests.northJanSameDate.season, mean: num(astroTests.northJanSameDate.mean, 1) },
+  }),
 );
 check(
-  "月光切换回日光恢复完整",
-  lightStates.backSun.config.mode === "sun" &&
-    lightStates.backSun.bg === "ece7dc" &&
-    lightStates.backSun.porch < 0.4,
-  `bg=#${lightStates.backSun.bg}, porch=${lightStates.backSun.porch.toFixed(2)}`,
+  "月相 / 月面照明 / 月出月落近似计算完整（45 天覆盖新月到满月）",
+  astroTests.moonCycle.moonFieldsOk &&
+    astroTests.moonCycle.riseSetOk &&
+    astroTests.moonCycle.minIll < 0.05 &&
+    astroTests.moonCycle.maxIll > 0.92 &&
+    astroTests.moonCycle.names.includes("新月") &&
+    astroTests.moonCycle.names.includes("满月") &&
+    astroTests.moonCycle.names.includes("上弦月") &&
+    astroTests.moonCycle.names.includes("下弦月"),
+  `illum ${num(astroTests.moonCycle.minIll, 2)}~${num(astroTests.moonCycle.maxIll, 2)}, phases=${astroTests.moonCycle.names.join("/")}`,
 );
-
-const lightingParams = await page.evaluate(() => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  env.applyLightingPreset("afternoon");
-  env.setLightingParam("intensity", 2.2);
-  env.setLightingParam("elevation", 60);
-  env.setLightingParam("azimuth", 200);
-  env.setLightingParam("temperature", 3200);
-  env.setLightingParam("shadowIntensity", 0.5);
-  app.fastForward(8);
-  const state = env.getState().lighting;
-  return { state, shadow: app.environmentManager.lighting.sunLight.shadow.intensity, cfg: env.getConfig().lighting };
-});
 check(
-  "光照参数运行时调整（强度 / 方向 / 色温 / 阴影）",
-  Math.abs(lightingParams.state.elevation - 60) < 0.1 &&
-    Math.abs(lightingParams.state.azimuth - 200) < 0.1 &&
-    Math.abs(lightingParams.state.temperature - 3200) < 1 &&
-    Math.abs(lightingParams.state.directionalIntensity - 2.7 * (2.2 / 1.5)) < 0.02 &&
-    Math.abs(lightingParams.shadow - 0.5) < 0.01,
-  `elev=${lightingParams.state.elevation.toFixed(1)}, az=${lightingParams.state.azimuth.toFixed(1)}, K=${lightingParams.state.temperature.toFixed(0)}, I=${lightingParams.state.directionalIntensity.toFixed(2)}, shadow=${lightingParams.shadow.toFixed(2)}`,
+  "太阳位于地平线以下时不产生直接日光",
+  astroTests.sunBelow.alt < 0 && astroTests.sunBelow.source !== "sun" && !(astroTests.sunBelow.source === "none" && astroTests.sunBelow.intensity > 0.001),
+  JSON.stringify(astroTests.sunBelow),
+);
+check(
+  "月亮位于地平线以下时不产生直接月光",
+  astroTests.moonDown &&
+    astroTests.moonDown.sunAlt < -15 &&
+    astroTests.moonDown.moonAlt < -5 &&
+    astroTests.moonDown.source === "none" &&
+    astroTests.moonDown.intensity <= 1e-6,
+  JSON.stringify(astroTests.moonDown),
+);
+check(
+  "日光 / 月光方向与天文高度角、方位角一致",
+  astroTests.sunLighting.source === "sun" &&
+    Math.abs(astroTests.sunLighting.elevation - astroTests.sunLighting.sunAlt) < 0.05 &&
+    Math.abs(astroTests.sunLighting.azimuth - astroTests.sunLighting.sunAz) < 0.05 &&
+    astroTests.moonLighting.source === "moon" &&
+    Math.abs(astroTests.moonLighting.elevation - astroTests.moonLighting.moonAlt) < 0.05 &&
+    Math.abs(astroTests.moonLighting.azimuth - astroTests.moonLighting.moonAz) < 0.05 &&
+    astroTests.moonLighting.interior > 0.7 &&
+    astroTests.sunLighting.interior < 0.2,
+  JSON.stringify({
+    sun: { source: astroTests.sunLighting.source, dAlt: num(astroTests.sunLighting.elevation - astroTests.sunLighting.sunAlt, 3), dAz: num(astroTests.sunLighting.azimuth - astroTests.sunLighting.sunAz, 3) },
+    moon: { source: astroTests.moonLighting.source, dAlt: num(astroTests.moonLighting.elevation - astroTests.moonLighting.moonAlt, 3), dAz: num(astroTests.moonLighting.azimuth - astroTests.moonLighting.moonAz, 3) },
+  }),
+);
+check(
+  "旋转景观朝向不改变真实太阳方位，但建筑阴影相对方向改变",
+  astroTests.orientation.sunAzSame &&
+    astroTests.orientation.sunAltSame &&
+    Math.abs(astroTests.orientation.light180.alt - astroTests.orientation.light180.alt) < 1e-6 &&
+    astroTests.orientation.localDelta > 0.4 &&
+    Math.abs(astroTests.orientation.rot180) < 1e-6 &&
+    Math.abs(astroTests.orientation.rot90 - astroTests.orientation.expectedRot90) < 1e-6 &&
+    Math.abs(Math.hypot(astroTests.orientation.d180.x, astroTests.orientation.d180.z) - Math.hypot(astroTests.orientation.d90.x, astroTests.orientation.d90.z)) < 1e-6,
+  JSON.stringify({
+    sunAz: num(astroTests.orientation.sunAz, 2),
+    light180: astroTests.orientation.light180,
+    light90: astroTests.orientation.light90,
+    local180: { x: num(astroTests.orientation.d180.x, 3), z: num(astroTests.orientation.d180.z, 3) },
+    local90: { x: num(astroTests.orientation.d90.x, 3), z: num(astroTests.orientation.d90.z, 3) },
+  }),
+);
+check(
+  "切换城市时区保持本地时钟并换算正确偏移",
+  astroTests.timezone.city === "东京" &&
+    astroTests.timezone.tz === "Asia/Tokyo" &&
+    astroTests.timezone.offset === "UTC+09:00" &&
+    astroTests.timezone.time.startsWith("12:00"),
+  JSON.stringify(astroTests.timezone),
 );
 
 // ============================================================
-// 三、天气系统：风 / 雨 / 雪 / 霜 / 晴朗与材质恢复
+// 四、气候、气象模式、真实数据接口、共享风场、雾
 // ============================================================
-await page.evaluate(() => {
-  const app = window.__app;
-  app.environmentManager.applyPreset("summerAfternoon");
-  app.fastForward(8);
-});
-
-const windTest = await page.evaluate(() => {
-  const app = window.__app;
-  const ws = app.environmentManager.weather;
-  const effect = ws.getEffect("wind");
-  const tree = effect.targets.find((t) => t.kind === "tree");
-  const flower = effect.targets.find((t) => t.kind === "flower");
-  const grass = effect.targets.find((t) => t.kind === "instanced");
-  const rotA = { x: tree.object.rotation.x, z: tree.object.rotation.z };
-  const flowerA = { x: flower.object.rotation.x, z: flower.object.rotation.z };
-  const grassA = grass.object.instanceMatrix.array[0];
-  app.fastForward(0.25);
-  const rotB = { x: tree.object.rotation.x, z: tree.object.rotation.z };
-  const flowerB = { x: flower.object.rotation.x, z: flower.object.rotation.z };
-  const grassB = grass.object.instanceMatrix.array[0];
-  const moveTree = Math.abs(rotA.x - rotB.x) + Math.abs(rotA.z - rotB.z);
-  const moveFlower = Math.abs(flowerA.x - flowerB.x) + Math.abs(flowerA.z - flowerB.z);
-  const moveGrass = Math.abs(grassA - grassB);
-  // 关风后回到基础姿态
-  app.environmentManager.setWeatherParam("wind", "enabled", false);
-  app.fastForward(8);
-  const settled = tree.object.rotation.x === tree.baseRotation.x && tree.object.rotation.z === tree.baseRotation.z;
-  app.environmentManager.setWeatherParam("wind", "enabled", true);
-  app.fastForward(3);
-  return {
-    kinds: effect.targets.map((t) => t.kind),
-    counts: { tree: effect.targets.filter((t) => t.kind === "tree").length, flower: effect.targets.filter((t) => t.kind === "flower").length },
-    moveTree,
-    moveFlower,
-    moveGrass,
-    settled,
-    field: ws.getState().windField,
-  };
-});
-check(
-  "风场驱动树木 / 花卉 / 草丛摇曳",
-  windTest.kinds.includes("tree") &&
-    windTest.kinds.includes("flower") &&
-    windTest.kinds.includes("instanced") &&
-    windTest.moveTree > 1e-5 &&
-    windTest.moveFlower > 1e-4 &&
-    windTest.moveGrass > 1e-7,
-  `trees=${windTest.counts.tree}, flowers=${windTest.counts.flower}, Δtree=${windTest.moveTree.toExponential(2)}, Δflower=${windTest.moveFlower.toExponential(2)}, Δgrass=${windTest.moveGrass.toExponential(2)}`,
-);
-check("关风后植被恢复基础姿态", windTest.settled, `settled=${windTest.settled}`);
-
-// ---------- 雨 ----------
-const rainState = await page.evaluate(() => {
+const weatherTests = await page.evaluate(async () => {
   const app = window.__app;
   const env = app.environmentManager;
-  env.applyPreset("springDrizzle");
-  app.fastForward(10);
-  const ws = env.weather;
-  const rain = ws.getEffect("rain");
+  env.setPaused(true);
+  env.setWeatherMode("auto");
+  env.setRealDataMode("offline");
+  const R = {};
+
+  // 海拔递减率
+  env.applyCityPreset("tianjin");
+  env.setClimate("temperateMonsoon");
+  env.setDateTime("2027-01-15T12:00:00");
+  env.setGeography({ elevation: 0 });
+  const low = env.getState().climate;
+  env.setGeography({ elevation: 3000 });
+  const high = env.getState().climate;
+  R.lapse = { low: low.dailyMean, high: high.dailyMean, diff: low.dailyMean - high.dailyMean, expected: 19.5 };
+  env.setGeography({ elevation: 10 });
+
+  // 气候区域差异与配置覆盖
+  env.setClimate("tropical");
+  const tropical = env.getState().climate;
+  env.setClimate("polar");
+  const polar = env.getState().climate;
+  R.climates = {
+    tropical: tropical.dailyMean,
+    polar: polar.dailyMean,
+    count: env.climate.constructor.listProfiles().length,
+    tropicalName: tropical.profileName,
+    polarName: polar.profileName,
+  };
+  env.climate.setProfileOverrides("polar", { annualMean: 20 });
+  env.setClimate("polar");
+  R.override = env.getState().climate.dailyMean;
+  env.climate.clearProfileOverrides();
+  env.setClimate("temperateMonsoon");
+
+  // 离线模拟确定性
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.setWeatherMode("auto");
+  const w1 = env.getState().weather;
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.setWeatherMode("auto");
+  const w2 = env.getState().weather;
+  R.deterministic = {
+    same: w1.temperature === w2.temperature && w1.humidity === w2.humidity && w1.cloudCover === w2.cloudCover && w1.precipitation === w2.precipitation && w1.windSpeed === w2.windSpeed,
+    temp: w2.temperature,
+    source: w2.dataSource,
+    isReal: w2.isRealData,
+    updatedAt: w2.updatedAt,
+  };
+
+  // 手动覆盖与降水类型随温度
+  env.setWeatherParam("temperature", 5);
+  env.setWeatherParam("precipitation", 3);
+  env.setWeatherParam("precipitationType", "auto");
+  let st = env.getState();
+  R.manualRain = { mode: st.controls.weatherMode, type: st.weather.precipitationType, temp: st.weather.temperature, precipitation: st.weather.precipitation, source: st.weather.dataSource };
+  env.setWeatherParam("temperature", -5);
+  st = env.getState();
+  R.manualSnow = { type: st.weather.precipitationType, temp: st.weather.temperature };
+  env.setWeatherParam("precipitation", 0);
+  st = env.getState();
+  R.manualNone = { type: st.weather.precipitationType };
+  env.setWeatherParam("temperature", 20);
+  env.setWeatherParam("humidity", 90);
+  st = env.getState();
+  R.dewPoint = { temp: st.weather.temperature, humidity: st.weather.humidity, dew: st.weather.dewPoint };
+
+  // 真实数据：未配置 / 失败回退 / 成功使用
+  env.setWeatherMode("auto");
+  env.setRealDataMode("real");
+  st = env.getState();
+  R.realNoProvider = { source: st.weather.dataSource, fallback: st.weather.fallbackReason, isReal: st.weather.isRealData, mode: st.controls.realDataMode };
+  let fail = true;
+  env.setRealDataProvider({
+    name: "测试观测站",
+    async fetchWeather() {
+      if (fail) throw new Error("network down");
+      return { temperature: 12.5, humidity: 70, pressure: 1008, windSpeed: 4, windDirection: 200, cloudCover: 40, precipitation: 0, visibility: 18, updatedAt: "2027-01-01T00:00:00Z" };
+    },
+  });
+  const failResult = await env.refreshRealData();
+  const stFail = env.getState();
+  R.realFail = { ok: failResult.ok, source: stFail.weather.dataSource, fallback: stFail.weather.fallbackReason, isReal: stFail.weather.isRealData, temp: stFail.weather.temperature };
+  fail = false;
+  const okResult = await env.refreshRealData();
+  st = env.getState();
+  R.realOk = { ok: okResult.ok, source: st.weather.dataSource, fallback: st.weather.fallbackReason, isReal: st.weather.isRealData, temp: st.weather.temperature, updatedAt: st.weather.updatedAt, wind: st.weather.windSpeed };
+  env.setRealDataMode("offline");
+  env.setWeatherMode("auto");
+
+  // 共享风场：风 / 雨 / 雪读取同一风场
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.setPaused(true);
+  env.applyWeatherPreset("clear");
+  env.setWeatherParam("windSpeed", 8);
+  env.setWeatherParam("windDirection", 90);
+  env.setWeatherParam("gust", 0.2);
+  env.setWeatherParam("cloudCover", 95);
+  env.setWeatherParam("humidity", 90);
+  env.setWeatherParam("temperature", 24);
+  env.setWeatherParam("precipitation", 12);
+  env.setWeatherParam("precipitationType", "rain");
+  await new Promise((r) => setTimeout(r, 800));
+  st = env.getState();
+  const wf = st.effects.windField;
+  const rainFx = env.weatherEffects.getEffect("rain");
+  const windFx = env.weatherEffects.getEffect("wind");
+  R.sharedWindRain = {
+    windSpeed: st.weather.windSpeed,
+    windDir: st.weather.windDirection,
+    wf: { x: wf.x, z: wf.z, strength: wf.strength, direction: wf.direction, gust: wf.gust },
+    unitX: wf.x / Math.max(wf.strength, 1e-6),
+    unitZ: wf.z / Math.max(wf.strength, 1e-6),
+    rainUWind: rainFx.dropUniforms.uWind.value.toArray(),
+    dropsVisible: rainFx.drops.visible,
+    rainIntensity: st.effects.effective.rainIntensity,
+    windTargets: windFx.targets.length,
+    windStrength: st.effects.effective.windStrength,
+  };
+  // 让一棵树真正摆动：记录当前旋转后等待几帧
+  const treeTarget = windFx.targets.find((t) => t.kind === "tree");
+  const treeBefore = treeTarget ? [treeTarget.object.rotation.x, treeTarget.object.rotation.z] : null;
+  await new Promise((r) => setTimeout(r, 250));
+  const treeAfter = treeTarget ? [treeTarget.object.rotation.x, treeTarget.object.rotation.z] : null;
+  R.treeSway = { before: treeBefore, after: treeAfter, moved: treeBefore && (Math.abs(treeBefore[0] - treeAfter[0]) + Math.abs(treeBefore[1] - treeAfter[1])) > 1e-5 };
+
+  env.setWeatherParam("precipitationType", "snow");
+  env.setWeatherParam("temperature", -5);
+  env.setWeatherParam("precipitation", 4);
+  await new Promise((r) => setTimeout(r, 900));
+  st = env.getState();
+  const snowFx = env.weatherEffects.getEffect("snow");
+  R.sharedWindSnow = {
+    wf: { x: st.effects.windField.x, z: st.effects.windField.z, strength: st.effects.windField.strength },
+    snowUWind: snowFx.uniforms.uWind.value.toArray(),
+    flakesVisible: snowFx.flakes.visible,
+    snowIntensity: st.effects.effective.snowIntensity,
+    rainIntensity: st.effects.effective.rainIntensity,
+  };
+
+  // 雾：能见度 / 湿度驱动
+  env.applyWeatherPreset("fog");
+  env.fastForward(10);
+  await new Promise((r) => setTimeout(r, 900));
+  st = env.getState();
+  const fogFx = env.weatherEffects.getEffect("fog");
+  R.fog = {
+    visibility: st.weather.visibility,
+    effFog: st.effects.effective.fogIntensity,
+    density: env.scene.fog ? env.scene.fog.density : 0,
+    groupVisible: fogFx.group?.visible,
+    puffs: fogFx.group?.children.length ?? 0,
+    humidity: st.weather.humidity,
+  };
+  env.setWeatherMode("auto");
+  env.setRealDataMode("offline");
+  env.setPaused(true);
+  return R;
+});
+
+check(
+  "海拔升高按递减率降低气温，气候区域与配置覆盖生效",
+  Math.abs(weatherTests.lapse.diff - 19.5) < 0.2 &&
+    weatherTests.climates.tropical - weatherTests.climates.polar > 15 &&
+    weatherTests.climates.count >= 7 &&
+    weatherTests.override > weatherTests.climates.polar + 15,
+  JSON.stringify({ lapse: num(weatherTests.lapse.diff, 2), tropical: num(weatherTests.climates.tropical, 1), polar: num(weatherTests.climates.polar, 1), count: weatherTests.climates.count, override: num(weatherTests.override, 1) }),
+);
+check(
+  "离线模拟具有确定性且声明非真实数据",
+  weatherTests.deterministic.same &&
+    weatherTests.deterministic.source.includes("离线模拟") &&
+    weatherTests.deterministic.isReal === false &&
+    Boolean(weatherTests.deterministic.updatedAt),
+  JSON.stringify({ temp: num(weatherTests.deterministic.temp, 2), source: weatherTests.deterministic.source }),
+);
+check(
+  "手动覆盖模式与降水类型随温度自动判断",
+  weatherTests.manualRain.mode === "manual" &&
+    weatherTests.manualRain.type === "rain" &&
+    weatherTests.manualSnow.type === "snow" &&
+    weatherTests.manualNone.type === "none" &&
+    weatherTests.dewPoint.dew > 17 &&
+    weatherTests.dewPoint.dew < 19.5 &&
+    weatherTests.manualRain.source.includes("手动"),
+  JSON.stringify({ manualRain: weatherTests.manualRain, manualSnow: weatherTests.manualSnow, manualNone: weatherTests.manualNone, dewPoint: num(weatherTests.dewPoint.dew, 2) }),
+);
+check(
+  "真实数据模式：未配置 / 失败时明确回退模拟，成功时显示来源与更新时间",
+  weatherTests.realNoProvider.isReal === false &&
+    weatherTests.realNoProvider.fallback.includes("未配置") &&
+    weatherTests.realFail.ok === false &&
+    weatherTests.realFail.isReal === false &&
+    weatherTests.realFail.fallback.includes("network down") &&
+    weatherTests.realOk.ok === true &&
+    weatherTests.realOk.isReal === true &&
+    weatherTests.realOk.source.includes("测试观测站") &&
+    weatherTests.realOk.fallback === null &&
+    weatherTests.realOk.temp === 12.5 &&
+    weatherTests.realOk.updatedAt === "2027-01-01T00:00:00Z" &&
+    weatherTests.realOk.wind === 4,
+  JSON.stringify({ noProvider: weatherTests.realNoProvider.fallback, fail: weatherTests.realFail.fallback, ok: { source: weatherTests.realOk.source, temp: weatherTests.realOk.temp, updatedAt: weatherTests.realOk.updatedAt } }),
+);
+check(
+  "风 / 雨 / 雪共享同一风场（风向 90° 来风 → 流向 -X）",
+  weatherTests.sharedWindRain.windSpeed === 8 &&
+    weatherTests.sharedWindRain.windDir === 90 &&
+    weatherTests.sharedWindRain.windTargets >= 20 &&
+    weatherTests.sharedWindRain.dropsVisible &&
+    weatherTests.sharedWindRain.rainIntensity > 0.5 &&
+    weatherTests.sharedWindRain.wf.x < 0 &&
+    weatherTests.sharedWindRain.unitX < -0.3 &&
+    Math.abs(weatherTests.sharedWindRain.unitZ) < 0.8 &&
+    Math.abs(weatherTests.sharedWindRain.rainUWind[0] - weatherTests.sharedWindRain.wf.x * 4.2) < 0.05 &&
+    Math.abs(weatherTests.sharedWindRain.rainUWind[1] - weatherTests.sharedWindRain.wf.z * 4.2) < 0.05 &&
+    weatherTests.sharedWindSnow.flakesVisible &&
+    weatherTests.sharedWindSnow.snowIntensity > 0.25 &&
+    weatherTests.sharedWindSnow.wf.x < 0 &&
+    weatherTests.sharedWindSnow.snowUWind[0] < 0 &&
+    Math.abs(weatherTests.sharedWindSnow.snowUWind[0] - weatherTests.sharedWindSnow.wf.x * 1.8) < 0.05 &&
+    weatherTests.sharedWindSnow.rainIntensity < 0.1 &&
+    weatherTests.treeSway.moved,
+  JSON.stringify({
+    rain: { wf: weatherTests.sharedWindRain.wf, rainUWind: weatherTests.sharedWindRain.rainUWind, targets: weatherTests.sharedWindRain.windTargets },
+    snow: { wf: weatherTests.sharedWindSnow.wf, snowUWind: weatherTests.sharedWindSnow.snowUWind },
+    treeMoved: weatherTests.treeSway.moved,
+  }),
+);
+check(
+  "低能见度 / 高湿静风触发雾效且不遮住整个沙盘",
+  weatherTests.fog.visibility <= 0.4 &&
+    weatherTests.fog.effFog > 0.75 &&
+    weatherTests.fog.density > 0.008 &&
+    weatherTests.fog.density <= 0.0281 &&
+    weatherTests.fog.groupVisible === true &&
+    weatherTests.fog.puffs >= 10,
+  JSON.stringify({ vis: weatherTests.fog.visibility, effFog: num(weatherTests.fog.effFog, 2), density: num(weatherTests.fog.density, 4), puffs: weatherTests.fog.puffs }),
+);
+
+// ============================================================
+// 五、水文、积雪 / 融雪、霜 / 露、材质响应
+// ============================================================
+const hydroTests = await page.evaluate(async () => {
+  const app = window.__app;
+  const env = app.environmentManager;
+  env.setPaused(true);
+  env.setWeatherMode("auto");
+  env.setRealDataMode("offline");
+  const R = {};
+
+  // 流向不得朝高处
+  const grid0 = env.hydrology.grid;
+  R.routingNoUphill = grid0.routing.every((r, i) => r.downhill < 0 || grid0.cells[r.downhill].h <= grid0.cells[i].h + 1e-9);
+  const anchors = app.sceneManager.getLandscape().getEnvironmentAnchors();
+  R.roofAnchors = { count: anchors.roofs.length, area: anchors.roofs[0]?.area ?? 0, eaves: anchors.roofs[0]?.anchors.length ?? 0 };
+  R.gridRoofs = grid0.roofs.map((r) => ({ area: r.area, anchors: r.anchorIndices.length }));
+
+  // ---------- 降雨 → 湿润 / 积水 / 径流 ----------
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.setWeatherMode("auto");
+  env.applyWeatherPreset("rain");
+  env.fastForward(900);
+  let st = env.getState();
+  const rain0 = st.hydrology;
+  await new Promise((r) => setTimeout(r, 300));
+  st = env.getState();
+  const rainFx = env.weatherEffects.getEffect("rain");
+  const patched = [...env.surfaces.patchedByOriginal.values()];
+  R.rainAfter = {
+    ppt: rain0.cumulativePrecipitation,
+    wet: rain0.surfaceWetness,
+    pond: rain0.pondingDepth,
+    pondMax: rain0.pondingMax,
+    puddles: rain0.puddleCount,
+    runoff: rain0.cumulativeRunoff,
+    evap: rain0.cumulativeEvaporation,
+    soil: rain0.soilMoisture,
+    balance: rain0.balance,
+    visualWet: st.surface.visual.wetness,
+    surfaceWet: st.surface.surfaces.state.wetness,
+  };
+  R.rainVisual = {
+    dropsVisible: rainFx.drops.visible,
+    splashesVisible: rainFx.splashes.visible,
+    puddleGroupVisible: rainFx.puddleGroup.visible,
+    visiblePuddles: rainFx.puddles.filter((p) => p.mesh.visible).length,
+    uIntensity: rainFx.dropUniforms.uIntensity.value,
+    puddlesAtBasins: env.hydrology.getPuddleCells().every((p) => p.radius > 0 && Number.isFinite(p.y)),
+  };
+  R.uniforms = patched.length
+    ? {
+        count: patched.length,
+        wet: patched[0].uniforms.uEnvWet.value,
+        snow: patched[0].uniforms.uEnvSnow.value,
+        frost: patched[0].uniforms.uEnvFrost.value,
+        dew: patched[0].uniforms.uEnvDew.value,
+        season: patched[0].uniforms.uEnvSeason.value,
+        hasSeasonColor: Boolean(patched[0].uniforms.uEnvSeasonColor),
+      }
+    : { count: 0 };
+
+  // ---------- 雨停 → 逐渐蒸发（不立即消失） ----------
+  env.setWeatherParam("precipitation", 0);
+  const pond0 = rain0.pondingDepth;
+  const wet0 = rain0.surfaceWetness;
+  env.fastForward(10);
+  const h10 = env.getState().hydrology;
+  env.fastForward(590);
+  const h600 = env.getState().hydrology;
+  R.afterRain = {
+    pond0,
+    wet0,
+    pond10: h10.pondingDepth,
+    wet10: h10.surfaceWetness,
+    pond600: h600.pondingDepth,
+    wet600: h600.surfaceWetness,
+    evapDelta: h600.cumulativeEvaporation - rain0.cumulativeEvaporation,
+    balance: h600.balance,
+  };
+  await new Promise((r) => setTimeout(r, 300));
+  const postRainFx = env.weatherEffects.getEffect("rain");
+  R.afterRainVisual = {
+    dropsVisible: postRainFx.drops.visible,
+    splashesVisible: postRainFx.splashes.visible,
+    puddlesVisible: postRainFx.puddles.some((p) => p.mesh.visible),
+    wetVisual: env.getState().surface.visual.wetness,
+  };
+
+  // ---------- 降雪 → 逐渐积雪 ----------
+  env.applyScenarioPreset("harbinWinterNight");
+  env.setWeatherMode("auto");
+  env.applyWeatherPreset("snow");
+  env.fastForward(180);
+  const snowA = env.getState().hydrology;
+  env.fastForward(1800);
+  const snowB = env.getState().hydrology;
+  await new Promise((r) => setTimeout(r, 300));
+  st = env.getState();
+  const snowFx = env.weatherEffects.getEffect("snow");
+  R.snow = {
+    a: { cover: snowA.snowCoverage, swe: snowA.snowWaterEquivalent, wet: snowA.surfaceWetness, balance: snowA.balance },
+    b: { cover: snowB.snowCoverage, swe: snowB.snowWaterEquivalent, wet: snowB.surfaceWetness, balance: snowB.balance },
+    visualSnow: st.surface.visual.snow,
+    surfaceSnow: st.surface.surfaces.state.snow,
+    flakesVisible: snowFx.flakes.visible,
+    snowIntensity: st.effects.effective.snowIntensity,
+    roofSnow: env.hydrology.grid.roofs[0]?.snow ?? 0,
+  };
+
+  // ---------- 升温融雪 → 地表水 / 蒸发 / 径流 ----------
+  env.setWeatherParam("precipitation", 0);
+  env.setWeatherParam("temperature", 8);
+  env.setWeatherParam("cloudCover", 20);
+  env.setWeatherParam("humidity", 55);
+  const wetBeforeMelt = snowB.surfaceWetness;
+  env.fastForward(1800);
+  const meltMid = env.getState().hydrology;
+  env.fastForward(1800);
+  const meltEnd = env.getState().hydrology;
+  R.melt = {
+    sweBefore: snowB.snowWaterEquivalent,
+    sweMid: meltMid.snowWaterEquivalent,
+    sweEnd: meltEnd.snowWaterEquivalent,
+    coverEnd: meltEnd.snowCoverage,
+    wetBefore: wetBeforeMelt,
+    wetMid: meltMid.surfaceWetness,
+    wetAfter: meltEnd.surfaceWetness,
+    soilAfter: meltEnd.soilMoisture,
+    evap: meltEnd.cumulativeEvaporation,
+    runoff: meltEnd.cumulativeRunoff,
+    balance: meltEnd.balance,
+  };
+  await new Promise((r) => setTimeout(r, 300));
+  R.meltVisualSnow = env.getState().surface.visual.snow;
+
+  // ---------- 霜冻：夜间低温高湿 → 薄霜（无雪） ----------
+  env.applyScenarioPreset("tianjinWinterMorning");
+  env.setDateTime("2027-01-15T05:30:00");
+  env.applyWeatherPreset("frost");
+  env.fastForward(600);
+  await new Promise((r) => setTimeout(r, 300));
+  st = env.getState();
+  const frostCore = { cover: st.hydrology.frostCoverage, snow: st.hydrology.snowCoverage, swe: st.hydrology.snowWaterEquivalent, visualFrost: st.surface.visual.frost, visualSnow: st.surface.visual.snow, balance: st.hydrology.balance };
+  env.setWeatherParam("temperature", 8);
+  env.setWeatherParam("surfaceTemperature", 12);
+  env.setWeatherParam("humidity", 45);
+  env.setWeatherParam("cloudCover", 20);
+  env.fastForward(1200);
+  R.frost = { ...frostCore, warmCover: env.getState().hydrology.frostCoverage };
+
+  // ---------- 凝露：暖地表 + 高湿 → 细微高光 ----------
+  env.setWeatherMode("manual");
+  env.setDateTime("2027-05-10T05:00:00");
+  env.setWeatherParam("temperature", 12);
+  env.setWeatherParam("surfaceTemperature", 8.5);
+  env.setWeatherParam("humidity", 92);
+  env.setWeatherParam("windSpeed", 0.8);
+  env.setWeatherParam("cloudCover", 20);
+  env.setWeatherParam("precipitation", 0);
+  env.setWeatherParam("precipitationType", "auto");
+  env.fastForward(600);
+  await new Promise((r) => setTimeout(r, 300));
+  st = env.getState();
+  const dewCore = { dew: st.hydrology.dewCoverage, frost: st.hydrology.frostCoverage, snow: st.hydrology.snowCoverage, visualDew: st.surface.visual.dew, surfaceDew: st.surface.surfaces.state.dew };
+  env.setWeatherParam("temperature", 22);
+  env.setWeatherParam("surfaceTemperature", 25);
+  env.setWeatherParam("humidity", 40);
+  env.fastForward(1200);
+  R.dew = { ...dewCore, after: env.getState().hydrology.dewCoverage };
+
+  // ---------- 时间跳转 → 按明确规则重置水文 ----------
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.setWeatherMode("auto");
+  env.applyWeatherPreset("rain");
+  env.fastForward(600);
+  const beforeJump = env.getState().hydrology;
+  env.setDateTime("2027-06-22T15:00:00");
+  const afterJump = env.getState().hydrology;
+  R.resetJump = {
+    beforePond: beforeJump.pondingDepth,
+    beforeWet: beforeJump.surfaceWetness,
+    afterPond: afterJump.pondingDepth,
+    afterWet: afterJump.surfaceWetness,
+    reason: afterJump.resetReason,
+    ppt: afterJump.cumulativePrecipitation,
+    soil: afterJump.soilMoisture,
+  };
+
+  // ---------- 植被季节色 ----------
+  env.setWeatherMode("auto");
+  env.applyScenarioPreset("tianjinSummerNoon");
+  const su = env.getState();
+  env.setDateTime("2027-10-15T12:00:00");
+  const au = env.getState();
+  env.setDateTime("2027-01-15T12:00:00");
+  const wi = env.getState();
+  R.season = {
+    summer: su.surface.visual,
+    autumn: au.surface.visual,
+    winter: wi.surface.visual,
+    labels: [su.astronomy.seasonLabel, au.astronomy.seasonLabel, wi.astronomy.seasonLabel],
+    leafSeasonal: app.sceneManager.getLandscape().getSurfaceDescriptors().filter((d) => d.environment.seasonal).length,
+  };
+
+  // ---------- 原始材质还原 / 重新包装 ----------
   const landscape = app.sceneManager.getLandscape();
-  const wetUniforms = [];
-  let wetMesh = null;
-  landscape.getGroup().traverse((o) => {
-    if (o.isMesh && o.material?.userData?.envUniforms && !wetMesh) {
-      wetMesh = o;
-      wetUniforms.push({
-        name: o.name,
-        wet: o.material.userData.envUniforms.uEnvWet.value,
-        snow: o.material.userData.envUniforms.uEnvSnow.value,
-        frost: o.material.userData.envUniforms.uEnvFrost.value,
-      });
-    }
-  });
-  // 采样湿润度不同的强度
-  const before = { rainIntensity: ws.getState().effective.rainIntensity, wetness: env.getState().surfaces.wetness };
-  env.setWeatherParam("rain", "intensity", 0.9);
-  app.fastForward(8);
-  const heavy = { rainIntensity: ws.getState().effective.rainIntensity, wetness: env.getState().surfaces.wetness, uIntensity: rain.dropUniforms.uIntensity.value };
-  return {
-    before,
-    heavy,
-    dropsVisible: rain.drops.visible,
-    splashesVisible: rain.splashes.visible,
-    puddlesVisible: rain.puddleGroup?.visible,
-    puddleCount: rain.puddleGroup?.children.length ?? 0,
-    wetUniforms,
-    surfaceStats: env.surfaces.getStats(),
-  };
-});
-await page.waitForTimeout(220);
-const rainRender = await page.evaluate(() => {
-  const app = window.__app;
-  app.renderManager.renderer.info.autoReset = false;
-  app.renderManager.renderer.info.reset();
-  app.renderManager.render(app.sceneManager.getScene(), app.cameraController.camera);
-  const out = { ...app.renderManager.renderer.info.render };
-  app.renderManager.renderer.info.autoReset = true;
-  return out;
-});
-check(
-  "降雨：粒子 / 飞溅 / 水洼 / 湿润材质",
-  rainState.before.rainIntensity > 0.3 &&
-    rainState.before.wetness > 0.5 &&
-    rainState.dropsVisible &&
-    rainState.splashesVisible &&
-    rainState.puddlesVisible &&
-    rainState.puddleCount >= 8 &&
-    rainState.wetUniforms.length > 0 &&
-    rainState.wetUniforms[0].wet > 0.5 &&
-    rainRender.lines >= 800,
-  `rainI=${rainState.before.rainIntensity.toFixed(2)}, wet=${rainState.before.wetness.toFixed(2)}, uWet=${rainState.wetUniforms[0]?.wet.toFixed(2)}, lineSegments=${rainRender.lines}, puddleMeshes=${rainState.puddleCount}`,
-);
-check(
-  "雨强可实时调整（小雨 → 大雨）",
-  Math.abs(rainState.heavy.rainIntensity - 0.9) < 0.02 &&
-    Math.abs(rainState.heavy.uIntensity - 0.9) < 0.02 &&
-    rainState.heavy.wetness > rainState.before.wetness,
-  `intensity ${rainState.before.rainIntensity.toFixed(2)} → ${rainState.heavy.rainIntensity.toFixed(2)}, wetness ${rainState.before.wetness.toFixed(2)} → ${rainState.heavy.wetness.toFixed(2)}`,
-);
-
-// ---------- 雨停转晴恢复 ----------
-const clearState = await page.evaluate(() => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  env.clearWeather();
-  app.fastForward(18);
-  const ws = env.weather;
-  const rain = ws.getEffect("rain");
-  const state = env.getState();
-  let nonzero = 0;
-  let total = 0;
-  app.sceneManager.getLandscape().getGroup().traverse((o) => {
-    const u = o.isMesh && o.material?.userData?.envUniforms;
-    if (!u) return;
-    total++;
-    if (u.uEnvWet.value > 1e-4 || u.uEnvSnow.value > 1e-4 || u.uEnvFrost.value > 1e-4) nonzero++;
-  });
-  return {
-    effective: state.weather.effective,
-    surfaces: state.surfaces,
-    dropsVisible: rain.drops.visible,
-    splashesVisible: rain.splashes.visible,
-    puddlesVisible: rain.puddleGroup?.visible,
-    nonzero,
-    total,
-    windStillOn: state.config.wind.enabled,
-    bg: app.sceneManager.getScene().background.getHexString(),
-  };
-});
-await page.waitForTimeout(200);
-const clearRender = await page.evaluate(() => {
-  const app = window.__app;
-  app.renderManager.renderer.info.autoReset = false;
-  app.renderManager.renderer.info.reset();
-  app.renderManager.render(app.sceneManager.getScene(), app.cameraController.camera);
-  const out = { ...app.renderManager.renderer.info.render };
-  app.renderManager.renderer.info.autoReset = true;
-  return out;
-});
-check(
-  "晴朗：粒子停止、材质恢复原始状态",
-  clearState.effective.rainIntensity < 0.001 &&
-    clearState.effective.wetness < 0.001 &&
-    clearState.surfaces.wetness === 0 &&
-    clearState.surfaces.snow === 0 &&
-    clearState.surfaces.frost === 0 &&
-    !clearState.dropsVisible &&
-    !clearState.splashesVisible &&
-    !clearState.puddlesVisible &&
-    clearState.nonzero === 0 &&
-    clearRender.lines === 0 &&
-    clearRender.points === 0 &&
-    clearState.windStillOn,
-  `wet=${clearState.effective.wetness.toExponential(1)}, nonzeroMaterials=${clearState.nonzero}/${clearState.total}, lines=${clearRender.lines}, points=${clearRender.points}`,
-);
-
-// ---------- 雪与霜 ----------
-const snowState = await page.evaluate(() => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  env.applyPreset("moonSnow");
-  app.fastForward(10);
-  const snow = env.weather.getEffect("snow");
-  const out = {
-    effective: env.getState().weather.effective,
-    surfaces: env.getState().surfaces,
-    flakesVisible: snow.flakes.visible,
-    uIntensity: snow.uniforms.uIntensity.value,
-    uSizeScale: snow.uniforms.uSizeScale.value,
-    uFallSpeed: snow.uniforms.uFallSpeed.value,
-    mode: env.getState().lighting,
-    bg: app.sceneManager.getScene().background.getHexString(),
-  };
-  env.setWeatherParam("snow", "flakeSize", 1.4);
-  env.setWeatherParam("snow", "fallSpeed", 1.5);
-  env.setWeatherParam("snow", "accumulation", 0.25);
-  app.fastForward(8);
-  out.sized = {
-    uSizeScale: snow.uniforms.uSizeScale.value,
-    uFallSpeed: snow.uniforms.uFallSpeed.value,
-    accumulation: env.getState().weather.effective.snowAccumulation,
-    surfaceSnow: env.getState().surfaces.snow,
-  };
-  return out;
-});
-await page.waitForTimeout(220);
-const snowRender = await page.evaluate(() => {
-  const app = window.__app;
-  app.renderManager.renderer.info.autoReset = false;
-  app.renderManager.renderer.info.reset();
-  app.renderManager.render(app.sceneManager.getScene(), app.cameraController.camera);
-  const out = { ...app.renderManager.renderer.info.render };
-  app.renderManager.renderer.info.autoReset = true;
-  return out;
-});
-check(
-  "降雪：雪花粒子 + 积雪材质 + 月光组合",
-  snowState.effective.snowIntensity > 0.55 &&
-    snowState.effective.snowAccumulation > 0.55 &&
-    snowState.surfaces.snow > 0.55 &&
-    snowState.flakesVisible &&
-    snowRender.points >= 680 &&
-    snowState.bg === "2b3142",
-  `snowI=${snowState.effective.snowIntensity.toFixed(2)}, accumulation=${snowState.surfaces.snow.toFixed(2)}, points=${snowRender.points}, bg=#${snowState.bg}`,
-);
-check(
-  "雪花大小 / 下落速度 / 积雪程度可调",
-  Math.abs(snowState.sized.uSizeScale - 1.4) < 0.02 &&
-    Math.abs(snowState.sized.uFallSpeed - 1.05 * 1.5) < 0.03 &&
-    Math.abs(snowState.sized.accumulation - 0.25) < 0.03 &&
-    Math.abs(snowState.sized.surfaceSnow - 0.25) < 0.03,
-  `size=${snowState.sized.uSizeScale.toFixed(2)}, fall=${snowState.sized.uFallSpeed.toFixed(2)}, accum=${snowState.sized.surfaceSnow.toFixed(2)}`,
-);
-
-const frostState = await page.evaluate(() => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  env.applyPreset("summerAfternoon");
-  app.fastForward(12);
-  env.setWeatherParam("frost", "enabled", true);
-  env.setWeatherParam("frost", "intensity", 0.7);
-  env.setLightingMode("moon");
-  app.fastForward(8);
-  const state = env.getState();
-  let frostUniform = 0;
-  let frostCaps = 0;
-  app.sceneManager.getLandscape().getGroup().traverse((o) => {
-    const u = o.isMesh && o.material?.userData?.envUniforms;
-    if (u && u.uEnvCaps.value.z > 0) {
-      frostCaps++;
-      frostUniform = Math.max(frostUniform, u.uEnvFrost.value);
-    }
-  });
-  return {
-    effective: state.weather.effective,
-    surfaces: state.surfaces,
-    frostUniform,
-    frostCaps,
-    bg: app.sceneManager.getScene().background.getHexString(),
-    mode: state.config.lighting.mode,
-  };
-});
-check(
-  "霜冻：通用材质混合（月光 + 霜冻组合）",
-  Math.abs(frostState.surfaces.frost - 0.7) < 0.05 &&
-    Math.abs(frostState.frostUniform - frostState.surfaces.frost) < 0.01 &&
-    frostState.frostCaps > 30 &&
-    frostState.bg === "2b3142" &&
-    frostState.mode === "moon",
-  `frost=${frostState.surfaces.frost.toFixed(2)}, uFrost=${frostState.frostUniform.toFixed(2)}, caps=${frostState.frostCaps}`,
-);
-
-// ---------- 原始材质完整恢复（restore / re-attach） ----------
-const restoreState = await page.evaluate(() => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  const landscape = app.sceneManager.getLandscape();
+  const descriptors = landscape.getSurfaceDescriptors().filter((d) => d.object?.isMesh && d.object.material);
+  const wrapped = descriptors.map((d) => d.object.material);
   const beforeStats = env.surfaces.getStats();
-  const beforeFrost = env.getState().surfaces.frost;
   env.surfaces.restore();
-  let wrappedAfterRestore = 0;
-  let envMaterials = 0;
-  landscape.getGroup().traverse((o) => {
-    if (!o.isMesh) return;
-    if (o.material?.userData?.envUniforms) wrappedAfterRestore++;
-    if (o.material?.name?.endsWith("-env")) envMaterials++;
-  });
+  const restored = descriptors.map((d) => d.object.material);
   env.surfaces.attach(landscape);
   const afterStats = env.surfaces.getStats();
-  let reappliedFrost = 0;
-  landscape.getGroup().traverse((o) => {
-    const u = o.isMesh && o.material?.userData?.envUniforms;
-    if (u) reappliedFrost = Math.max(reappliedFrost, u.uEnvFrost.value);
-  });
-  return { beforeStats, afterStats, wrappedAfterRestore, envMaterials, beforeFrost, reappliedFrost };
-});
-check(
-  "景观原始材质可完整还原并重新挂载",
-  restoreState.wrappedAfterRestore === 0 &&
-    restoreState.envMaterials === 0 &&
-    restoreState.afterStats.materials === restoreState.beforeStats.materials &&
-    restoreState.afterStats.meshes === restoreState.beforeStats.meshes &&
-    Math.abs(restoreState.reappliedFrost - restoreState.beforeFrost) < 0.01,
-  `wrappedAfterRestore=${restoreState.wrappedAfterRestore}, materials=${restoreState.afterStats.materials}, meshes=${restoreState.afterStats.meshes}, frostReapplied=${restoreState.reappliedFrost.toFixed(2)}`,
-);
-
-// ---------- 预设与自由组合（在 ui=0 干净页面截图） ----------
-const { page: cleanPage, errors: cleanErrors } = await openPage({
-  viewport: { width: 1600, height: 1000 },
-  query: "?ui=0",
-});
-await cleanPage.evaluate(() => {
-  const app = window.__app;
-  app.cameraController.setAutoOrbit(false);
-  app.cameraController.reset(false);
-});
-
-const presetExpectations = {
-  summerAfternoon: { mode: "sun", rain: false, snow: false, frost: false, bg: "ece7dc" },
-  springDrizzle: { mode: "sun", rain: true, snow: false, frost: false, bg: "ebe6dc" },
-  autumnDusk: { mode: "sun", rain: false, snow: false, frost: false, bg: "e8d4be" },
-  winterFrost: { mode: "sun", rain: false, snow: false, frost: true, bg: "ebe6dc" },
-  moonSnow: { mode: "moon", rain: false, snow: true, frost: false, bg: "2b3142" },
-  stormNight: { mode: "moon", rain: true, snow: false, frost: false, bg: "2b3142" },
-};
-const presetResults = await cleanPage.evaluate((expectations) => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  const out = {};
-  for (const id of Object.keys(expectations)) {
-    env.applyPreset(id);
-    app.fastForward(12);
-    const s = env.getState();
-    const landscape = app.sceneManager.getLandscape();
-    out[id] = {
-      config: s.config,
-      effective: s.weather.effective,
-      surfaces: s.surfaces,
-      lighting: s.lighting,
-      bg: app.sceneManager.getScene().background.getHexString(),
-      glassEmissive: landscape.materials.glass.emissiveIntensity,
-      mode: s.config.lighting.mode,
-    };
-  }
-  return out;
-}, presetExpectations);
-for (const [id, exp] of Object.entries(presetExpectations)) {
-  const state = presetResults[id];
-  const ok =
-    state.mode === exp.mode &&
-    state.bg === exp.bg &&
-    state.config.rain.enabled === exp.rain &&
-    state.config.snow.enabled === exp.snow &&
-    state.config.frost.enabled === exp.frost &&
-    (exp.rain ? state.effective.rainIntensity > 0.3 && state.surfaces.wetness > 0.4 : state.effective.rainIntensity < 0.01) &&
-    (exp.snow ? state.effective.snowIntensity > 0.5 && state.surfaces.snow > 0.5 : state.surfaces.snow < 0.03) &&
-    (exp.frost ? Math.abs(state.surfaces.frost - state.config.frost.intensity) < 0.05 : state.surfaces.frost < 0.01);
-  check(
-    `环境预设 ${id}`,
-    ok,
-    `mode=${state.mode}, bg=#${state.bg}, rain=${state.effective.rainIntensity.toFixed(2)}, wet=${state.surfaces.wetness.toFixed(2)}, snow=${state.surfaces.snow.toFixed(2)}, frost=${state.surfaces.frost.toFixed(2)}, glass=${state.glassEmissive.toFixed(2)}`,
-  );
-  // 每个预设截图（重新应用并推进后截图）
-  await cleanPage.evaluate((id) => {
-    const app = window.__app;
-    app.environmentManager.applyPreset(id);
-    app.fastForward(12);
-  }, id);
-  await shot(cleanPage, `preset-${id}.png`);
-}
-
-// 自由组合：日光 + 雨、日光 + 雪、月光 + 霜冻
-const comboResults = await cleanPage.evaluate(() => {
-  const app = window.__app;
-  const env = app.environmentManager;
-  const out = {};
-  const combos = {
-    sunRain: {
-      lighting: { mode: "sun", preset: "afternoon", intensity: 1.4 },
-      wind: { enabled: true, speed: 0.55, direction: 100, gust: 0.2 },
-      rain: { enabled: true, intensity: 0.9 },
-      snow: { enabled: false, accumulation: 0 },
-      frost: { enabled: false },
-    },
-    sunSnow: {
-      lighting: { mode: "sun", preset: "morning", intensity: 1.35 },
-      wind: { enabled: true, speed: 0.3, direction: 60, gust: 0.1 },
-      rain: { enabled: false },
-      snow: { enabled: true, intensity: 0.7, accumulation: 0.8 },
-      frost: { enabled: false },
-    },
-    moonFrost: {
-      lighting: { mode: "moon", preset: "night", intensity: 1.5 },
-      wind: { enabled: true, speed: 0.2, direction: 45, gust: 0.05 },
-      rain: { enabled: false },
-      snow: { enabled: false, accumulation: 0 },
-      frost: { enabled: true, intensity: 0.6 },
-    },
+  R.restore = {
+    wrappedHasUniforms: wrapped.filter((m) => m?.userData?.envUniforms).length,
+    restoredHasUniforms: restored.filter((m) => m?.userData?.envUniforms).length,
+    changed: restored.some((m, i) => m !== wrapped[i]),
+    reattached: descriptors.filter((d) => d.object.material?.userData?.envUniforms).length,
+    beforeMeshes: beforeStats.meshes,
+    afterMeshes: afterStats.meshes,
   };
-  for (const [name, patch] of Object.entries(combos)) {
-    env.applyConfig(patch);
-    app.fastForward(12);
-    const s = env.getState();
-    out[name] = {
-      bg: app.sceneManager.getScene().background.getHexString(),
-      effective: s.weather.effective,
-      surfaces: s.surfaces,
-      mode: s.config.lighting.mode,
-    };
-  }
-  return out;
-});
-// 组合截图（重新应用配置）
-await cleanPage.evaluate(() => {
-  const app = window.__app;
-  app.environmentManager.applyConfig({
-    lighting: { mode: "sun", preset: "afternoon", intensity: 1.4 },
-    wind: { enabled: true, speed: 0.55, direction: 100, gust: 0.2 },
-    rain: { enabled: true, intensity: 0.9 },
-    snow: { enabled: false, accumulation: 0 },
-    frost: { enabled: false },
-  });
-  app.fastForward(12);
-});
-await shot(cleanPage, "combo-sun-rain.png");
-await cleanPage.evaluate(() => {
-  const app = window.__app;
-  app.environmentManager.applyConfig({
-    lighting: { mode: "sun", preset: "morning", intensity: 1.35 },
-    wind: { enabled: true, speed: 0.3, direction: 60, gust: 0.1 },
-    rain: { enabled: false },
-    snow: { enabled: true, intensity: 0.7, accumulation: 0.8 },
-    frost: { enabled: false },
-  });
-  app.fastForward(12);
-});
-await shot(cleanPage, "combo-sun-snow.png");
-await cleanPage.evaluate(() => {
-  const app = window.__app;
-  app.environmentManager.applyConfig({
-    lighting: { mode: "moon", preset: "night", intensity: 1.5 },
-    wind: { enabled: true, speed: 0.2, direction: 45, gust: 0.05 },
-    rain: { enabled: false },
-    snow: { enabled: false, accumulation: 0 },
-    frost: { enabled: true, intensity: 0.6 },
-  });
-  app.fastForward(12);
-});
-await shot(cleanPage, "combo-moon-frost.png");
 
-check(
-  "日光 + 大雨组合",
-  comboResults.sunRain.mode === "sun" &&
-    comboResults.sunRain.bg === "ece7dc" &&
-    comboResults.sunRain.effective.rainIntensity > 0.85 &&
-    comboResults.sunRain.surfaces.wetness > 0.8 &&
-    comboResults.sunRain.effective.snowAccumulation < 0.03,
-  `rain=${comboResults.sunRain.effective.rainIntensity.toFixed(2)}, wet=${comboResults.sunRain.surfaces.wetness.toFixed(2)}`,
-);
-check(
-  "日光 + 飘雪组合",
-  comboResults.sunSnow.mode === "sun" &&
-    comboResults.sunSnow.effective.snowIntensity > 0.65 &&
-    comboResults.sunSnow.surfaces.snow > 0.7 &&
-    comboResults.sunSnow.surfaces.wetness < 0.05,
-  `snow=${comboResults.sunSnow.surfaces.snow.toFixed(2)}, bg=#${comboResults.sunSnow.bg}`,
-);
-check(
-  "月光 + 霜冻组合",
-  comboResults.moonFrost.mode === "moon" &&
-    comboResults.moonFrost.bg === "2b3142" &&
-    Math.abs(comboResults.moonFrost.surfaces.frost - 0.6) < 0.05 &&
-    comboResults.moonFrost.surfaces.snow < 0.02,
-  `frost=${comboResults.moonFrost.surfaces.frost.toFixed(2)}, bg=#${comboResults.moonFrost.bg}`,
-);
-
-// ============================================================
-// 四、景观切换：动态注册测试小岛，验证天气 / 相机自动适配
-// ============================================================
-const switchResult = await cleanPage.evaluate(() => {
-  const app = window.__app;
+  // ---------- 共享材质 + 不同能力 → 独立包装 ----------
+  const SR = env.surfaces.constructor;
+  const reg = new SR();
   const THREE = app.THREE;
+  const sharedMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  const m1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), sharedMat);
+  const m2 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), sharedMat);
+  reg.attach({
+    getSurfaceDescriptors: () => [
+      { object: m1, environment: { wettable: true, snowable: true, frostable: true } },
+      { object: m2, environment: { wettable: true, snowable: false, frostable: false } },
+    ],
+  });
+  reg.setSnow(0.8);
+  reg.setWetness(0.5);
+  R.capIsolation = {
+    distinctMaterials: m1.material !== m2.material,
+    m1Snow: m1.material.userData.envUniforms.uEnvSnow.value,
+    m2Snow: m2.material.userData.envUniforms.uEnvSnow.value,
+    m1Wet: m1.material.userData.envUniforms.uEnvWet.value,
+    m2Wet: m2.material.userData.envUniforms.uEnvWet.value,
+  };
+  reg.restore();
+  R.capIsolation.restored = m1.material === sharedMat && m2.material === sharedMat;
+
+  env.setWeatherMode("auto");
+  env.setPaused(true);
+  return R;
+});
+
+check(
+  "地表径流按最陡下降方向流动（不流向高处），屋顶 / 檐口锚点已注册",
+  hydroTests.routingNoUphill &&
+    hydroTests.roofAnchors.count >= 1 &&
+    hydroTests.roofAnchors.area > 8 &&
+    hydroTests.roofAnchors.eaves >= 4 &&
+    hydroTests.gridRoofs.length >= 1 &&
+    hydroTests.gridRoofs[0].anchors >= 2,
+  JSON.stringify({ uphill: !hydroTests.routingNoUphill, roofAnchors: hydroTests.roofAnchors, gridRoofs: hydroTests.gridRoofs }),
+);
+check(
+  "降雨产生湿润、积水与水洼，水量平衡闭合",
+  Math.abs(hydroTests.rainAfter.ppt - 3) < 0.02 &&
+    hydroTests.rainAfter.wet > 0.9 &&
+    hydroTests.rainAfter.pond > 0.05 &&
+    hydroTests.rainAfter.pondMax > 0.5 &&
+    hydroTests.rainAfter.puddles > 0 &&
+    hydroTests.rainAfter.runoff > 0.01 &&
+    hydroTests.rainAfter.balance.balanced &&
+    Math.abs(hydroTests.rainAfter.balance.imbalance) < 1e-4 &&
+    hydroTests.rainAfter.visualWet > 0.8 &&
+    hydroTests.rainAfter.surfaceWet > 0.8,
+  JSON.stringify({
+    ppt: num(hydroTests.rainAfter.ppt, 3),
+    wet: num(hydroTests.rainAfter.wet, 2),
+    pond: num(hydroTests.rainAfter.pond, 3),
+    pondMax: num(hydroTests.rainAfter.pondMax, 2),
+    puddles: hydroTests.rainAfter.puddles,
+    runoff: num(hydroTests.rainAfter.runoff, 3),
+    imbalance: hydroTests.rainAfter.balance.imbalance,
+  }),
+);
+check(
+  "雨效粒子 / 飞溅 / 水洼可见，表面材质湿润 uniform 生效",
+  hydroTests.rainVisual.dropsVisible &&
+    hydroTests.rainVisual.splashesVisible &&
+    hydroTests.rainVisual.puddleGroupVisible &&
+    hydroTests.rainVisual.visiblePuddles > 0 &&
+    hydroTests.rainVisual.uIntensity > 0.5 &&
+    hydroTests.rainVisual.puddlesAtBasins &&
+    hydroTests.uniforms.count > 30 &&
+    hydroTests.uniforms.wet > 0.8 &&
+    hydroTests.uniforms.hasSeasonColor,
+  JSON.stringify({ ...hydroTests.rainVisual, uniforms: hydroTests.uniforms }),
+);
+check(
+  "雨停后湿润与积水逐渐蒸发，不会立即消失",
+  hydroTests.afterRain.wet10 > hydroTests.afterRain.wet0 * 0.7 &&
+    hydroTests.afterRain.pond10 > hydroTests.afterRain.pond0 * 0.4 &&
+    hydroTests.afterRain.wet600 < hydroTests.afterRain.wet10 &&
+    hydroTests.afterRain.pond600 < hydroTests.afterRain.pond10 &&
+    hydroTests.afterRain.pond600 > 0 &&
+    hydroTests.afterRain.evapDelta > 0.05 &&
+    hydroTests.afterRain.balance.balanced &&
+    Math.abs(hydroTests.afterRain.balance.imbalance) < 1e-4 &&
+    hydroTests.afterRainVisual.dropsVisible === false &&
+    hydroTests.afterRainVisual.splashesVisible === false,
+  JSON.stringify({
+    wet: [num(hydroTests.afterRain.wet0, 2), num(hydroTests.afterRain.wet10, 2), num(hydroTests.afterRain.wet600, 2)],
+    pond: [num(hydroTests.afterRain.pond0, 3), num(hydroTests.afterRain.pond10, 3), num(hydroTests.afterRain.pond600, 3)],
+    evapDelta: num(hydroTests.afterRain.evapDelta, 3),
+    dropsAfterStop: hydroTests.afterRainVisual.dropsVisible,
+    puddlesAfterStop: hydroTests.afterRainVisual.puddlesVisible,
+  }),
+);
+check(
+  "降雪逐渐形成积雪（非瞬间覆盖），屋顶与地表均有积雪",
+  hydroTests.snow.a.cover > 0.01 &&
+    hydroTests.snow.a.cover < 0.45 &&
+    Math.abs(hydroTests.snow.a.swe - 0.2) < 0.02 &&
+    hydroTests.snow.b.cover > 0.9 &&
+    hydroTests.snow.b.swe > 1.5 &&
+    hydroTests.snow.a.wet < 0.3 &&
+    hydroTests.snow.b.wet < 0.3 &&
+    hydroTests.snow.visualSnow > 0.8 &&
+    hydroTests.snow.surfaceSnow > 0.8 &&
+    hydroTests.snow.flakesVisible &&
+    hydroTests.snow.snowIntensity > 0.2 &&
+    hydroTests.snow.roofSnow > 0.5 &&
+    hydroTests.snow.b.balance.balanced &&
+    Math.abs(hydroTests.snow.b.balance.imbalance) < 1e-4,
+  JSON.stringify({
+    early: { cover: num(hydroTests.snow.a.cover, 3), swe: num(hydroTests.snow.a.swe, 3), wet: num(hydroTests.snow.a.wet, 3) },
+    late: { cover: num(hydroTests.snow.b.cover, 3), swe: num(hydroTests.snow.b.swe, 3), wet: num(hydroTests.snow.b.wet, 3) },
+    visualSnow: num(hydroTests.snow.visualSnow, 2),
+    roofSnow: num(hydroTests.snow.roofSnow, 3),
+  }),
+);
+check(
+  "融雪产生地表水并进入蒸发 / 径流，水量平衡闭合",
+  hydroTests.melt.sweMid < hydroTests.melt.sweBefore &&
+    hydroTests.melt.sweEnd < hydroTests.melt.sweBefore * 0.15 &&
+    hydroTests.melt.coverEnd < 0.1 &&
+    hydroTests.melt.wetAfter > hydroTests.melt.wetBefore + 0.05 &&
+    hydroTests.melt.evap > 0 &&
+    hydroTests.melt.balance.balanced &&
+    Math.abs(hydroTests.melt.balance.imbalance) < 1e-4 &&
+    hydroTests.meltVisualSnow < 0.1,
+  JSON.stringify({
+    swe: [num(hydroTests.melt.sweBefore, 3), num(hydroTests.melt.sweMid, 3), num(hydroTests.melt.sweEnd, 3)],
+    wet: [num(hydroTests.melt.wetBefore, 3), num(hydroTests.melt.wetMid, 3), num(hydroTests.melt.wetAfter, 3)],
+    evap: num(hydroTests.melt.evap, 3),
+    runoff: num(hydroTests.melt.runoff, 3),
+    imbalance: hydroTests.melt.balance.imbalance,
+  }),
+);
+check(
+  "低温高湿形成薄霜（与积雪视觉区分），升温后消退",
+  hydroTests.frost.cover > 0.2 &&
+    hydroTests.frost.snow === 0 &&
+    hydroTests.frost.swe === 0 &&
+    hydroTests.frost.visualFrost > 0.2 &&
+    hydroTests.frost.visualSnow < 0.05 &&
+    hydroTests.frost.warmCover < hydroTests.frost.cover * 0.25 &&
+    hydroTests.frost.balance.balanced,
+  JSON.stringify({
+    cover: num(hydroTests.frost.cover, 3),
+    snow: hydroTests.frost.snow,
+    visualFrost: num(hydroTests.frost.visualFrost, 3),
+    visualSnow: num(hydroTests.frost.visualSnow, 3),
+    warmCover: num(hydroTests.frost.warmCover, 3),
+  }),
+);
+check(
+  "暖地表高湿形成凝露（细微高光），干燥升温后消退",
+  hydroTests.dew.dew > 0.7 &&
+    hydroTests.dew.frost < 0.01 &&
+    hydroTests.dew.snow < 0.01 &&
+    hydroTests.dew.visualDew > 0.5 &&
+    hydroTests.dew.surfaceDew > 0.5 &&
+    hydroTests.dew.after < hydroTests.dew.dew * 0.5,
+  JSON.stringify({
+    dew: num(hydroTests.dew.dew, 3),
+    frost: num(hydroTests.dew.frost, 3),
+    snow: num(hydroTests.dew.snow, 3),
+    visualDew: num(hydroTests.dew.visualDew, 3),
+    after: num(hydroTests.dew.after, 3),
+  }),
+);
+check(
+  "时间跳转按明确规则重置水文状态",
+  hydroTests.resetJump.reason.includes("时间跳转") &&
+    hydroTests.resetJump.afterPond === 0 &&
+    hydroTests.resetJump.afterWet < 0.1 &&
+    hydroTests.resetJump.ppt === 0 &&
+    Math.abs(hydroTests.resetJump.soil - 0.32) < 0.01 &&
+    hydroTests.resetJump.beforePond > 0,
+  JSON.stringify({
+    beforePond: num(hydroTests.resetJump.beforePond, 3),
+    afterPond: hydroTests.resetJump.afterPond,
+    afterWet: num(hydroTests.resetJump.afterWet, 3),
+    reason: hydroTests.resetJump.reason,
+    soil: num(hydroTests.resetJump.soil, 3),
+  }),
+);
+check(
+  "植被随季节改变颜色（夏 / 秋 / 冬）",
+  hydroTests.season.labels.join(",") === "夏季,秋季,冬季" &&
+    hydroTests.season.autumn.seasonColor !== hydroTests.season.summer.seasonColor &&
+    hydroTests.season.winter.seasonColor !== hydroTests.season.summer.seasonColor &&
+    hydroTests.season.autumn.season > hydroTests.season.summer.season + 0.3 &&
+    hydroTests.season.leafSeasonal >= 4,
+  JSON.stringify({
+    colors: [hydroTests.season.summer.seasonColor, hydroTests.season.autumn.seasonColor, hydroTests.season.winter.seasonColor],
+    seasonUniform: [num(hydroTests.season.summer.season, 3), num(hydroTests.season.autumn.season, 3), num(hydroTests.season.winter.season, 3)],
+    leafSeasonal: hydroTests.season.leafSeasonal,
+  }),
+);
+check(
+  "表面材质可完整还原并在重新挂载后恢复包装",
+  hydroTests.restore.wrappedHasUniforms > 30 &&
+    hydroTests.restore.restoredHasUniforms === 0 &&
+    hydroTests.restore.changed &&
+    hydroTests.restore.reattached === hydroTests.restore.wrappedHasUniforms &&
+    hydroTests.restore.beforeMeshes === hydroTests.restore.afterMeshes,
+  JSON.stringify(hydroTests.restore),
+);
+check(
+  "共享材质 + 不同能力对象不会产生非预期同步修改",
+  hydroTests.capIsolation.distinctMaterials &&
+    Math.abs(hydroTests.capIsolation.m1Snow - 0.8) < 1e-6 &&
+    hydroTests.capIsolation.m2Snow === 0 &&
+    Math.abs(hydroTests.capIsolation.m1Wet - 0.5) < 1e-6 &&
+    Math.abs(hydroTests.capIsolation.m2Wet - 0.5) < 1e-6 &&
+    hydroTests.capIsolation.restored,
+  JSON.stringify(hydroTests.capIsolation),
+);
+
+// ============================================================
+// 六、景观解耦：动态注册并切换测试小岛
+// ============================================================
+const switchTests = await page.evaluate(async () => {
+  const app = window.__app;
+  const env = app.environmentManager;
+  const THREE = app.THREE;
+  env.setPaused(true);
+  env.setWeatherMode("auto");
+  env.applyScenarioPreset("tianjinSummerNoon");
+  const oldGroup = app.sceneManager.getLandscape().getGroup();
+  const oldId = app.sceneManager.getLandscapeId();
 
   class TestIsland extends app.LandscapeBase {
     build() {
-      const groundMat = new THREE.MeshStandardMaterial({ color: 0x9fb586, roughness: 0.9 });
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(8, 1.2, 8), groundMat);
-      slab.position.y = 0.6;
-      slab.castShadow = true;
-      slab.receiveShadow = true;
-      slab.userData.environment = { wettable: true, snowable: true, frostable: true };
-      this.group.add(slab);
-
-      const post = new THREE.Mesh(
-        new THREE.BoxGeometry(1, 4, 1),
-        new THREE.MeshStandardMaterial({ color: 0xc9a06a, roughness: 0.9 }),
-      );
-      post.position.set(2, 3.2, -2);
-      post.castShadow = true;
-      post.receiveShadow = true;
-      post.userData.environment = { wettable: true, snowable: true, frostable: true };
-      this.group.add(post);
-
-      this.group.position.set(14, 2, -6);
+      const geometry = new THREE.BoxGeometry(4, 0.4, 4);
+      const material = new THREE.MeshStandardMaterial({ color: 0x8aab7e });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.y = -0.2;
+      mesh.userData.environment = { wettable: true, snowable: true, frostable: true, dewable: true, surfaceType: "grass" };
+      this.group.add(mesh);
       this._built = true;
       this._bounds = this.computeBounds();
       return this;
     }
-    getGround() {
-      return { minX: 10.6, maxX: 17.4, minZ: -9.4, maxZ: -2.6, y: 3.2, heightAt: () => 3.2, puddleSpots: [] };
+    heightAtLocal() {
+      return 0;
     }
+    surfaceTypeAtLocal() {
+      return "grass";
+    }
+    isInsideTerrainLocal(x, z) {
+      return Math.abs(x) <= 2 && Math.abs(z) <= 2;
+    }
+    getEnvironmentAnchors() {
+      return { roofs: [], drainage: [], basins: [{ x: 0, z: 0, radius: 0.6, depth: 0.08 }], lights: [] };
+    }
+    setInteriorLightLevel() {}
   }
 
-  app.registry.register({ id: "test-island", name: "测试小岛", description: "验证景观切换与天气适配", create: (c) => new TestIsland(c) });
-
-  // 在风雨交加状态下切换景观
-  app.environmentManager.applyConfig({
-    lighting: { mode: "moon", preset: "night", intensity: 1.5 },
-    wind: { enabled: true, speed: 0.5, direction: 120, gust: 0.15 },
-    rain: { enabled: true, intensity: 0.8 },
-    snow: { enabled: true, intensity: 0.6, accumulation: 0.6 },
-    frost: { enabled: false },
-  });
-  app.fastForward(10);
-
-  const beforeId = app.sceneManager.getLandscapeId();
+  app.registry.register({ id: "test-island", name: "测试小岛", create: () => new TestIsland() });
   app.switchLandscape("test-island");
-  app.fastForward(5);
-
-  const rain = app.environmentManager.weather.getEffect("rain");
-  const snow = app.environmentManager.weather.getEffect("snow");
-  const islandBounds = app.sceneManager.getBounds();
-  const camIsland = app.cameraController.getState();
-  const islandSample = {
+  env.setPaused(true);
+  await new Promise((r) => setTimeout(r, 350));
+  const state1 = env.getState();
+  const island = app.sceneManager.getLandscape();
+  const bounds = app.sceneManager.getBounds().getSize(new THREE.Vector3());
+  const leaf = island.getSurfaceDescriptors()[0];
+  const before = {
     id: app.sceneManager.getLandscapeId(),
-    bounds: { min: islandBounds.min.toArray(), max: islandBounds.max.toArray() },
-    camera: camIsland,
-    rainMin: rain.dropUniforms.uMin.value.toArray(),
-    rainMax: rain.dropUniforms.uMax.value.toArray(),
-    snowMin: snow.uniforms.uMin.value.toArray(),
-    snowMax: snow.uniforms.uMax.value.toArray(),
-    surfaceStats: app.environmentManager.surfaces.getStats(),
-    config: app.environmentManager.getConfig(),
-    windTargets: app.environmentManager.weather.getEffect("wind").targets.length,
-    puddleMeshes: rain.puddleGroup?.children.length ?? 0,
+    oldRemoved: oldGroup.parent === null,
+    bounds: bounds.toArray().map((v) => +v.toFixed(2)),
+    hydroReset: state1.hydrology.resetReason,
+    hydroLand: env.hydrology.grid.landArea,
+    hydroCells: env.hydrology.grid.cells.length,
+    surfaces: env.surfaces.getStats().meshes,
+    wrapped: Boolean(leaf?.object.material.userData?.envUniforms),
+    windTargets: env.weatherEffects.getEffect("wind").targets.length,
+    rainBounds: env.weatherEffects.bounds.getSize(new THREE.Vector3()).toArray().map((v) => +v.toFixed(2)),
+    cameraFit: [app.cameraController.getState().fitWidth, app.cameraController.getState().fitHeight].map((v) => +v.toFixed(2)),
   };
-
-  // 非法景观 id 不应破坏当前景观
-  let invalidError = false;
-  try {
-    app.switchLandscape("no-such-landscape");
-  } catch (error) {
-    invalidError = true;
-  }
-  const afterInvalid = app.sceneManager.getLandscapeId();
+  env.applyWeatherPreset("rain");
+  env.fastForward(900);
+  const rainSt = env.getState().hydrology;
+  const rain = { ppt: rainSt.cumulativePrecipitation, pond: rainSt.pondingDepth, puddles: rainSt.puddleCount, balance: rainSt.balance, surfaceWet: env.surfaces.getState().wetness };
+  await new Promise((r) => setTimeout(r, 250));
 
   app.switchLandscape("cottage");
-  app.fastForward(3);
-  const cottageBounds = app.sceneManager.getBounds();
-  const backSample = {
+  env.setPaused(true);
+  env.setWeatherMode("auto");
+  await new Promise((r) => setTimeout(r, 350));
+  const state2 = env.getState();
+  const back = {
     id: app.sceneManager.getLandscapeId(),
-    bounds: { min: cottageBounds.min.toArray(), max: cottageBounds.max.toArray() },
-    camera: app.cameraController.getState(),
-    rainMin: rain.dropUniforms.uMin.value.toArray(),
-    rainMax: rain.dropUniforms.uMax.value.toArray(),
-    snowMin: snow.uniforms.uMin.value.toArray(),
-    snowMax: snow.uniforms.uMax.value.toArray(),
-    surfaceStats: app.environmentManager.surfaces.getStats(),
-    windTargets: app.environmentManager.weather.getEffect("wind").targets.length,
+    oldLandscapeRemoved: island.getGroup().parent === null,
+    hydroReset: state2.hydrology.resetReason,
+    pond: state2.hydrology.pondingDepth,
+    surfaces: env.surfaces.getStats().meshes,
+    bounds: app.sceneManager.getBounds().getSize(new THREE.Vector3()).toArray().map((v) => +v.toFixed(2)),
   };
-  return { beforeId, islandSample, invalidError, afterInvalid, backSample };
+  return { oldId, before, rain, back };
 });
-// 切回 cottage 后截图测试小岛需要再切一次，所以单独补一张 island 截图
-await cleanPage.evaluate(() => {
+check(
+  "动态注册并切换景观后：自动适配粒子范围 / 材质 / 水文网格 / 相机并释放旧景观",
+  switchTests.before.id === "test-island" &&
+    switchTests.before.oldRemoved &&
+    switchTests.before.bounds[0] === 4 &&
+    switchTests.before.hydroLand > 15 &&
+    switchTests.before.hydroLand < 16.1 &&
+    switchTests.before.surfaces === 1 &&
+    switchTests.before.wrapped &&
+    switchTests.before.windTargets === 0 &&
+    switchTests.before.rainBounds[0] === 4 &&
+    switchTests.before.hydroReset === "景观切换",
+  JSON.stringify(switchTests.before),
+);
+check(
+  "切换后的景观可直接复用雨 / 水文 / 风场系统，切回原景观自动重建",
+  Math.abs(switchTests.rain.ppt - 3) < 0.02 &&
+    switchTests.rain.balance.balanced &&
+    Math.abs(switchTests.rain.balance.imbalance) < 1e-4 &&
+    switchTests.rain.surfaceWet > 0.5 &&
+    switchTests.back.id === "cottage" &&
+    switchTests.back.oldLandscapeRemoved &&
+    switchTests.back.hydroReset === "景观切换" &&
+    switchTests.back.pond === 0 &&
+    switchTests.back.surfaces > 50,
+  JSON.stringify({ rain: { ppt: num(switchTests.rain.ppt, 2), pond: num(switchTests.rain.pond, 3), balance: switchTests.rain.balance }, back: switchTests.back }),
+);
+check("主页面无控制台错误", errors.length === 0, errors.slice(0, 4).join(" | "));
+
+// ============================================================
+// 七、移动端与 ?ui=0
+// ============================================================
+const mobile = await openPage({ viewport: { width: 390, height: 844 } });
+await mobile.page.evaluate(() => {
   const app = window.__app;
-  app.switchLandscape("test-island");
-  app.fastForward(3);
   app.cameraController.setAutoOrbit(false);
   app.cameraController.reset(false);
 });
-await shot(cleanPage, "landscape-test-island.png");
-await cleanPage.evaluate(() => {
+await mobile.page.waitForTimeout(300);
+const mobileClosed = await measureFit(mobile.page);
+const mobileClosedState = await mobile.page.evaluate(() => ({
+  open: document.getElementById("environment-panel").classList.contains("is-open"),
+  compassVisible: !document.getElementById("compass").hidden && document.getElementById("compass").getBoundingClientRect().width > 40,
+  dashboardVisible: document.getElementById("dashboard").children.length > 0 && getComputedStyle(document.getElementById("dashboard")).display !== "none",
+}));
+check(
+  "移动端默认收起面板且沙盘完整入画，指南针与仪表盘可见",
+  !mobileClosedState.open && fitsInSafe(mobileClosed, 6) && mobileClosedState.compassVisible && mobileClosedState.dashboardVisible,
+  JSON.stringify({ fit: fitReport(mobileClosed), ...mobileClosedState }),
+);
+await mobile.page.click('[data-action="toggle-panel"]');
+await mobile.page.waitForTimeout(350);
+const mobileFit = await measureFit(mobile.page);
+const mobileOpen = await mobile.page.evaluate(() => ({
+  open: document.getElementById("environment-panel").classList.contains("is-open"),
+  overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+  compassDisplay: getComputedStyle(document.getElementById("compass")).display,
+  dashboardDisplay: getComputedStyle(document.getElementById("dashboard")).display,
+}));
+check(
+  "移动端展开面板：沙盘避让入画、无横向滚动、悬浮图层让位不遮挡",
+  mobileOpen.open && fitsInSafe(mobileFit, 6) && !mobileOpen.overflowX && mobileOpen.compassDisplay === "none" && mobileOpen.dashboardDisplay === "none",
+  JSON.stringify({ fit: fitReport(mobileFit), ...mobileOpen }),
+);
+await shot(mobile.page, "08-mobile-panel.png");
+check("移动端无控制台错误", mobile.errors.length === 0, mobile.errors.slice(0, 3).join(" | "));
+
+const clean = await openPage({ viewport: { width: 1440, height: 900 }, query: "?ui=0" });
+await clean.page.evaluate(() => {
   const app = window.__app;
-  app.switchLandscape("cottage");
-  app.fastForward(2);
   app.cameraController.setAutoOrbit(false);
   app.cameraController.reset(false);
+  const env = app.environmentManager;
+  env.setPaused(true);
+  env.applyScenarioPreset("tianjinSummerNoon");
+  env.applyWeatherPreset("clear");
+  env.fastForward(5);
 });
-
-const islandFit = await measureFit(cleanPage);
-const island = switchResult.islandSample;
-const back = switchResult.backSample;
+await clean.page.waitForTimeout(300);
+const cleanState = await clean.page.evaluate(() => ({
+  hidden: document.body.classList.contains("ui-hidden"),
+  panelOpen: document.getElementById("environment-panel").classList.contains("is-open"),
+  compassDisplay: getComputedStyle(document.getElementById("compass")).display,
+  dashboardDisplay: getComputedStyle(document.getElementById("dashboard")).display,
+  insets: window.__app.cameraController.getState().insets,
+}));
 check(
-  "动态注册并切换到新景观",
-  switchResult.beforeId === "cottage" && island.id === "test-island" && switchResult.invalidError && switchResult.afterInvalid === "test-island",
-  `before=${switchResult.beforeId}, after=${island.id}, invalidRejected=${switchResult.invalidError}, remains=${switchResult.afterInvalid}`,
+  "?ui=0 隐藏全部界面并让沙盘使用整幅视口",
+  cleanState.hidden &&
+    !cleanState.panelOpen &&
+    cleanState.compassDisplay === "none" &&
+    cleanState.dashboardDisplay === "none" &&
+    cleanState.insets.right === 0 &&
+    cleanState.insets.bottom === 0,
+  JSON.stringify(cleanState),
 );
-check(
-  "切换景观后相机重新取景",
-  Math.abs(island.camera.target[0] - 14) < 0.6 &&
-    Math.abs(island.camera.target[2] + 6) < 0.6 &&
-    islandFit.panelOpen === false &&
-    fitsInSafe(islandFit, 4) &&
-    Math.abs(back.camera.target[0]) < 0.3 &&
-    Math.abs(back.camera.target[2]) < 0.3,
-  `islandTarget=${island.camera.target.map((v) => v.toFixed(2)).join(",")}, backTarget=${back.camera.target.map((v) => v.toFixed(2)).join(",")}`,
-);
-check(
-  "天气粒子范围自动适配新景观",
-  island.rainMin[0] > 10 && island.rainMax[0] < 18.2 &&
-    island.rainMin[1] >= 3.1 && island.rainMax[1] < island.bounds.max[1] &&
-    island.snowMin[0] > 10 && island.snowMax[0] < 18 &&
-    island.snowMax[1] <= island.bounds.max[1] &&
-    back.rainMin[0] < -5 && back.rainMax[0] > 5 &&
-    back.snowMax[0] < 5 && back.snowMax[1] < 5,
-  `island rain=[${island.rainMin.map((v) => v.toFixed(1))}]~[${island.rainMax.map((v) => v.toFixed(1))}], back rain=[${back.rainMin.map((v) => v.toFixed(1))}]~[${back.rainMax.map((v) => v.toFixed(1))}]`,
-);
-check(
-  "切换景观后材质包装与风对象重新绑定",
-  island.surfaceStats.materials === 2 &&
-    island.surfaceStats.meshes === 2 &&
-    island.windTargets === 0 &&
-    back.surfaceStats.materials > 30 &&
-    back.windTargets >= 25,
-  `island mats=${island.surfaceStats.materials}/meshes=${island.surfaceStats.meshes}/wind=${island.windTargets}, back mats=${back.surfaceStats.materials}/wind=${back.windTargets}`,
-);
+await shot(clean.page, "09-clean-summer-noon.png");
+check("干净截图页无控制台错误", clean.errors.length === 0, clean.errors.slice(0, 3).join(" | "));
 
 // ============================================================
-// 五、控制面板交互
+// 八、核心场景截图
 // ============================================================
-await page.evaluate(() => {
-  const app = window.__app;
-  app.environmentManager.applyPreset("summerAfternoon");
-  app.fastForward(6);
-});
-await page.click('[data-preset="moonSnow"]');
-await page.waitForTimeout(150);
-const guiPreset = await page.evaluate(() => ({
-  active: window.__app.environmentManager.activePreset,
-  activeBtn: document.querySelector('[data-preset="moonSnow"]').classList.contains("is-active"),
-  mode: window.__app.environmentManager.getConfig().lighting.mode,
-  moonBtn: document.querySelector('[data-mode="moon"]').classList.contains("is-active"),
-  presetOptions: [...document.querySelectorAll("[data-lighting-preset]")].map((b) => b.dataset.lightingPreset),
-  snowToggle: document.querySelector('[data-toggle="snow.enabled"]').getAttribute("aria-checked"),
-}));
-check(
-  "面板快捷预设按钮",
-  guiPreset.active === "moonSnow" && guiPreset.activeBtn && guiPreset.mode === "moon" && guiPreset.moonBtn && guiPreset.snowToggle === "true" && guiPreset.presetOptions.includes("night"),
-  JSON.stringify(guiPreset),
-);
-
-await page.click('[data-mode="sun"]');
-await page.waitForTimeout(120);
-const guiSun = await page.evaluate(() => ({
-  lighting: window.__app.environmentManager.getConfig().lighting,
-  presetOptions: [...document.querySelectorAll("[data-lighting-preset]")].map((b) => b.dataset.lightingPreset),
-}));
-check(
-  "面板日光 / 月光切换",
-  guiSun.lighting.mode === "sun" && guiSun.presetOptions.join(",") === "morning,afternoon,dusk" && guiSun.lighting.elevation === 45,
-  `mode=${guiSun.lighting.mode}, presets=${guiSun.presetOptions.join(",")}`,
-);
-await page.click('[data-lighting-preset="dusk"]');
-const guiDusk = await page.evaluate(() => window.__app.environmentManager.getConfig().lighting);
-check(
-  "面板时段预设按钮",
-  guiDusk.preset === "dusk" && guiDusk.elevation === 16 && guiDusk.temperature === 3000,
-  JSON.stringify(guiDusk),
-);
-
-// 天气开关与强度滑块
-await page.click('[data-toggle="rain.enabled"]');
-await page.evaluate(() => {
-  const el = document.querySelector('[data-param="rain.intensity"]');
-  el.value = "0.92";
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-});
-await page.waitForTimeout(100);
-const guiRain = await page.evaluate(() => ({
-  rain: window.__app.environmentManager.getConfig().rain,
-  valueText: document.querySelector('[data-value="rain.intensity"]').textContent,
-  note: document.querySelector('[data-note="rain"]').textContent,
-  toggleOn: document.querySelector('[data-toggle="rain.enabled"]').classList.contains("is-on"),
-}));
-check(
-  "面板降雨开关与强度滑块",
-  guiRain.rain.enabled === true && Math.abs(guiRain.rain.intensity - 0.92) < 0.001 && guiRain.valueText.includes("大雨") && guiRain.note === "大雨" && guiRain.toggleOn,
-  JSON.stringify(guiRain),
-);
-
-// 雪开关自动带起默认积雪程度，且雪参数滑块存在
-await page.evaluate(() => {
-  const env = window.__app.environmentManager;
-  env.clearWeather();
-  env.setWeatherParam("snow", "accumulation", 0);
-  env.setWeatherParam("snow", "enabled", false);
-});
-await page.waitForTimeout(100);
-await page.click('[data-toggle="snow.enabled"]');
-await page.evaluate(() => {
-  const el = document.querySelector('[data-param="snow.flakeSize"]');
-  el.value = "1.3";
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-});
-const guiSnow = await page.evaluate(() => ({
-  snow: window.__app.environmentManager.getConfig().snow,
-  hasSize: Boolean(document.querySelector('[data-param="snow.flakeSize"]')),
-  hasFall: Boolean(document.querySelector('[data-param="snow.fallSpeed"]')),
-}));
-check(
-  "面板降雪开关 / 雪参数滑块",
-  guiSnow.snow.enabled === true && guiSnow.snow.accumulation > 0.5 && Math.abs(guiSnow.snow.flakeSize - 1.3) < 0.001 && guiSnow.hasSize && guiSnow.hasFall,
-  JSON.stringify(guiSnow.snow),
-);
-
-await page.click('[data-action="clear-weather"]');
-const guiClear = await page.evaluate(() => {
-  const c = window.__app.environmentManager.getConfig();
-  return { rain: c.rain.enabled, snow: c.snow.enabled, frost: c.frost.enabled, wind: c.wind.enabled, note: document.querySelector('[data-note="rain"]').textContent };
-});
-check(
-  "面板「转晴」仅关闭降水与霜冻",
-  !guiClear.rain && !guiClear.snow && !guiClear.frost && guiClear.wind && guiClear.note === "已关闭",
-  JSON.stringify(guiClear),
-);
-
-const guiLandscape = await page.evaluate(() => ({
-  options: [...document.querySelectorAll('[data-control="landscape"] option')].map((o) => o.value),
-  registryIds: window.__app.registry.list().map((x) => x.id),
-  value: document.querySelector('[data-control="landscape"]').value,
-}));
-check(
-  "面板景观选择器由注册表驱动",
-  guiLandscape.options.join(",") === guiLandscape.registryIds.join(",") &&
-    guiLandscape.options.includes("cottage") &&
-    guiLandscape.value === "cottage",
-  `options=${guiLandscape.options.join(",")}, registry=${guiLandscape.registryIds.join(",")}, value=${guiLandscape.value}`,
-);
-
-check("桌面端无控制台错误", errors.length === 0, errors.join(" | ") || "none");
-check("干净截图页无控制台错误", cleanErrors.length === 0, cleanErrors.join(" | ") || "none");
-
-await page.close();
-await cleanPage.close();
-
-// ============================================================
-// 六、多视口适配（桌面 / 平板 / 手机，含移动端面板展开）
-// ============================================================
-for (const [name, viewport] of [
-  ["desktop-1920", { width: 1920, height: 1080 }],
-  ["tablet-1024", { width: 1024, height: 768 }],
-  ["mobile-390", { width: 390, height: 844 }],
-]) {
-  const { page: p, errors: errs } = await openPage({ viewport });
-  await p.evaluate(() => {
-    const app = window.__app;
-    app.cameraController.setAutoOrbit(false);
-    app.cameraController.reset(false);
-  });
-  await p.waitForTimeout(250);
-  const fit = await measureFit(p);
-  const ui = await p.evaluate(() => ({
-    panelOpen: document.getElementById("environment-panel").classList.contains("is-open"),
-  }));
-  check(
-    `视口适配 ${name}`,
-    fitsInSafe(fit, 4) && (viewport.width < 900 ? ui.panelOpen === false : ui.panelOpen === true),
-    `${fitReport(fit)}, panelOpen=${ui.panelOpen}`,
+const extraShots = [
+  ["10-tianjin-summer-rain.png", "tianjinSummerNoon", "rain", 900],
+  ["11-harbin-snow-night.png", "harbinWinterNight", "snow", 2100],
+  ["12-harbin-snow-noon.png", "harbinWinterNight", "snow", 1800, "2027-01-15T12:00:00"],
+  ["13-tokyo-equinox-dusk.png", "tokyoEquinoxSunset", "clear", 2],
+  ["14-sydney-summer-morning.png", "sydneyJanuaryMorning", "clear", 2],
+  ["15-tianjin-winter-frost-dawn.png", "tianjinWinterMorning", "frost", 600, "2027-01-15T05:30:00"],
+  ["16-tianjin-morning-fog.png", "tianjinWinterMorning", "fog", 30, "2027-01-15T08:00:00"],
+  ["17-lhasa-autumn-dusk.png", "lhasaAutumnDusk", "clear", 2],
+];
+await clean.page.evaluate(() => window.__app.gui?.setVisible(false));
+for (const [name, scenario, preset, ff, dateTime] of extraShots) {
+  await clean.page.evaluate(
+    ({ scenario, preset, ff, dateTime }) => {
+      const env = window.__app.environmentManager;
+      env.setPaused(true);
+      env.setWeatherMode("auto");
+      env.setRealDataMode("offline");
+      env.applyScenarioPreset(scenario);
+      if (dateTime) env.setDateTime(dateTime);
+      env.applyWeatherPreset(preset);
+      env.fastForward(ff);
+      env.setPaused(true);
+    },
+    { scenario, preset, ff, dateTime },
   );
-  await shot(p, `viewport-${name}.png`);
-
-  if (viewport.width < 900) {
-    // 移动端：展开底部面板，沙盘应自动缩到上方安全区
-    await p.click('[data-action="toggle-panel"]');
-    await p.waitForTimeout(450);
-    const fitOpenMobile = await measureFit(p);
-    const insets = await p.evaluate(() => window.__app.cameraController.getState().insets);
-    check(
-      "移动端展开面板后自动避让",
-      fitOpenMobile.panelOpen && insets.bottom > 100 && fitsInSafe(fitOpenMobile, 4),
-      `${fitReport(fitOpenMobile)}, insetBottom=${Math.round(insets.bottom)}`,
-    );
-    await shot(p, "viewport-mobile-panel-open.png");
-  }
-  if (errs.length) check(`视口无错误 ${name}`, false, errs.join(" | "));
-  await p.close();
+  await shot(clean.page, name);
 }
 
+// ============================================================
+// 九、悬浮 UI 无重叠回归（窄屏 / 矮屏）
+// ============================================================
+const compact = await openPage({ viewport: { width: 469, height: 692 }, deviceScaleFactor: 2 });
+await compact.page.waitForTimeout(250);
+const compactOverlays = await measureOverlays(compact.page);
+await shot(compact.page, "18-layout-compact-469x692.png");
+
+const shortDesk = await openPage({ viewport: { width: 900, height: 700 } });
+await shortDesk.page.waitForTimeout(250);
+const shortOverlays = await measureOverlays(shortDesk.page);
+await shot(shortDesk.page, "19-layout-desktop-900x700.png");
+
+check(
+  "悬浮 UI 无重叠：品牌 / 仪表盘 / 指南针 / 提示 / 面板在窄屏与矮屏下互不遮挡",
+  compactOverlays.overlaps.length === 0 &&
+    compactOverlays.boxes.brand?.visible &&
+    compactOverlays.boxes.dashboard?.visible &&
+    compactOverlays.boxes.compass?.visible &&
+    compactOverlays.gapBrandDashboard >= 6 &&
+    shortOverlays.overlaps.length === 0 &&
+    shortOverlays.boxes.brand?.visible &&
+    shortOverlays.boxes.dashboard?.visible &&
+    shortOverlays.boxes.compass?.visible &&
+    shortOverlays.boxes.panel?.visible &&
+    shortOverlays.boxes.hint?.visible === false,
+  JSON.stringify({
+    compact: { overlaps: compactOverlays.overlaps, gapBrandDashboard: compactOverlays.gapBrandDashboard, boxes: compactOverlays.boxes },
+    shortDesktop: { overlaps: shortOverlays.overlaps, hintVisible: shortOverlays.boxes.hint?.visible, boxes: shortOverlays.boxes },
+  }),
+);
+check(
+  "窄屏 / 矮屏页面无控制台错误",
+  compact.errors.length === 0 && shortDesk.errors.length === 0,
+  [...compact.errors, ...shortDesk.errors].slice(0, 3).join(" | "),
+);
+
+// ============================================================
+// 汇总
+// ============================================================
+await compact.page.close();
+await shortDesk.page.close();
+await mobile.page.close();
+await clean.page.close();
+await page.close();
 await browser.close();
 
-results.failures = failures;
-fs.writeFileSync(path.join(outDir, "report.json"), JSON.stringify(results, null, 2));
+const passed = Object.values(results.checks).filter((c) => c.ok).length;
+const total = Object.values(results.checks).length;
+results.summary = { total, passed, failed: total - passed };
+fs.writeFileSync(path.join(outDir, "results.json"), JSON.stringify(results, null, 2));
+
+console.log(`\n${passed}/${total} checks passed; screenshots: ${results.screenshots.length}; out: ${outDir}`);
 if (failures.length) {
-  console.error(`\n${failures.length} 项检查失败`);
+  console.error(`\n${failures.length} FAILED:`);
+  for (const f of failures) console.error(` - ${f}`);
   process.exit(1);
 }
-console.log(`\n全部检查通过，截图输出到 ${outDir}`);

@@ -4,6 +4,8 @@ import { WeatherEffect } from "./WeatherEffect.js";
 
 const DROP_COUNT = 800;
 const SPLASH_COUNT = 26;
+const PUDDLE_POOL = 28;
+const RIPPLE_POOL = 12;
 
 const RAIN_VERTEX = /* glsl */ `
 uniform float uTime;
@@ -53,8 +55,10 @@ void main() {
 `;
 
 /**
- * 雨效果：GPU 雨丝（LineSegments，固定粒子池循环复用，受重力与共享风场影响）、
- * 地面雨滴涟漪（InstancedMesh）、地表湿润材质与少量水洼。
+ * 雨效果（视觉层）：
+ * - GPU 雨丝（LineSegments，固定粒子池循环复用，受重力与共享风场影响）；
+ * - 地面雨滴飞溅涟漪（InstancedMesh）；
+ * - 水洼池与涟漪：位置、大小来自 HydrologySystem 的积水网格（雨停后随蒸发缩小直至消失）。
  * 粒子范围由景观包围盒与地面范围自动计算，不写死任何场景坐标。
  */
 export class RainEffect extends WeatherEffect {
@@ -68,7 +72,9 @@ export class RainEffect extends WeatherEffect {
     this.splashStates = [];
     this.puddleGroup = null;
     this.puddleMaterial = null;
-    this.puddleRipples = [];
+    this.rippleMaterial = null;
+    this.puddles = [];
+    this.ripples = [];
     this._puddleGeo = null;
     this._ringGeo = null;
     this._dummy = new THREE.Object3D();
@@ -81,11 +87,7 @@ export class RainEffect extends WeatherEffect {
     this.root = context.root;
     this._buildDrops();
     this._buildSplashes();
-
-    this._puddleGeo = new THREE.CircleGeometry(1, 12);
-    this._puddleGeo.rotateX(-Math.PI / 2);
-    this._ringGeo = new THREE.RingGeometry(0.78, 1.0, 14);
-    this._ringGeo.rotateX(-Math.PI / 2);
+    this._buildPuddlePool();
 
     this.onLandscapeChanged();
     return this;
@@ -177,103 +179,84 @@ export class RainEffect extends WeatherEffect {
     }));
   }
 
-  _disposePuddles() {
-    if (this.puddleGroup) {
-      for (const ripple of this.puddleRipples) ripple.material.dispose();
-      this.puddleGroup.removeFromParent();
-      this.puddleGroup = null;
-    }
-    this.puddleMaterial?.dispose();
-    this.puddleMaterial = null;
-    this.puddleRipples = [];
-  }
+  _buildPuddlePool() {
+    this.puddleGroup = new THREE.Group();
+    this.puddleGroup.name = "rain-puddles";
+    this.puddleGroup.visible = false;
 
-  _resolvePuddleSpots(ground) {
-    if (Array.isArray(ground.puddleSpots) && ground.puddleSpots.length) return ground.puddleSpots;
-    const cx = (ground.minX + ground.maxX) / 2;
-    const cz = (ground.minZ + ground.maxZ) / 2;
-    const hx = (ground.maxX - ground.minX) / 2;
-    const hz = (ground.maxZ - ground.minZ) / 2;
-    return [
-      { x: cx - hx * 0.3, z: cz + hz * 0.35, radius: Math.min(hx, hz) * 0.09, rotation: 0.3 },
-      { x: cx + hx * 0.35, z: cz + hz * 0.25, radius: Math.min(hx, hz) * 0.11, rotation: -0.4 },
-      { x: cx - hx * 0.25, z: cz - hz * 0.35, radius: Math.min(hx, hz) * 0.08, rotation: 0.8 },
-    ];
-  }
-
-  _buildPuddles(ground) {
-    this._disposePuddles();
-    const group = new THREE.Group();
-    group.name = "rain-puddles";
-    group.visible = false;
+    this._puddleGeo = new THREE.CircleGeometry(1, 14);
+    this._puddleGeo.rotateX(-Math.PI / 2);
+    this._ringGeo = new THREE.RingGeometry(0.78, 1.0, 16);
+    this._ringGeo.rotateX(-Math.PI / 2);
 
     this.puddleMaterial = new THREE.MeshStandardMaterial({
       color: 0x7f99ab,
-      roughness: 0.08,
-      metalness: 0.25,
+      roughness: 0.06,
+      metalness: 0.28,
       transparent: true,
       opacity: 0,
       depthWrite: false,
     });
 
-    const spots = this._resolvePuddleSpots(ground);
-    spots.forEach((spot, index) => {
-      const y = ground.heightAt(spot.x, spot.z) + 0.024;
+    for (let i = 0; i < PUDDLE_POOL; i++) {
       const disc = new THREE.Mesh(this._puddleGeo, this.puddleMaterial);
-      disc.position.set(spot.x, y, spot.z);
-      disc.rotation.y = spot.rotation ?? 0;
-      disc.scale.set(spot.radius, 1, spot.radius * 0.68);
+      disc.name = `puddle-${i}`;
+      disc.visible = false;
       disc.renderOrder = 2;
-      group.add(disc);
+      this.puddleGroup.add(disc);
+      this.puddles.push({ mesh: disc });
+    }
 
-      for (let k = 0; k < 2; k++) {
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: 0xe6f0f7,
-          transparent: true,
-          opacity: 0,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          toneMapped: false,
-        });
-        const ring = new THREE.Mesh(this._ringGeo, ringMat);
-        ring.position.set(spot.x, y + 0.006, spot.z);
-        ring.renderOrder = 3;
-        group.add(ring);
-        this.puddleRipples.push({
-          mesh: ring,
-          material: ringMat,
-          x: spot.x,
-          z: spot.z,
-          y: y + 0.006,
-          radius: spot.radius,
-          aspect: 0.68,
-          rotation: spot.rotation ?? 0,
-          phaseOffset: index * 0.31 + k * 0.5,
-          speed: 0.42 + k * 0.14,
-        });
-      }
+    this.rippleMaterial = new THREE.MeshBasicMaterial({
+      color: 0xe6f0f7,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
     });
+    for (let i = 0; i < RIPPLE_POOL; i++) {
+      const ring = new THREE.Mesh(this._ringGeo, this.rippleMaterial);
+      ring.name = `puddle-ripple-${i}`;
+      ring.visible = false;
+      ring.renderOrder = 3;
+      this.puddleGroup.add(ring);
+      this.ripples.push({ mesh: ring, phaseOffset: i * 0.37, speed: 0.42 + (i % 3) * 0.12 });
+    }
 
-    this.puddleGroup = group;
-    this.root.add(group);
+    this.root.add(this.puddleGroup);
+  }
+
+  _fallbackPuddles(context, wetness) {
+    if (context.hydrology) return [];
+    if (wetness <= 0.08) return [];
+    const ground = context.ground;
+    const spots = Array.isArray(ground.puddleSpots) && ground.puddleSpots.length ? ground.puddleSpots : [];
+    const fill = Math.min(1, (wetness - 0.05) / 0.7);
+    return spots.map((spot) => ({
+      x: spot.x,
+      z: spot.z,
+      y: ground.heightAt(spot.x, spot.z) + 0.024,
+      radius: spot.radius * (0.35 + 0.65 * fill),
+      fill,
+      rotation: spot.rotation ?? 0,
+    }));
   }
 
   onLandscapeChanged() {
-    const context = this.context;
-    if (!context?.ground || !this.root) return;
-    this._buildPuddles(context.ground);
     this.idle = true;
   }
 
   update(dt, context = this.context) {
     this.context = context;
-    const active = this.enabled;
-    const rainIntensity = active ? context.weather.rainIntensity : 0;
-    const wetness = active ? context.weather.wetness : 0;
+    const effective = context.weather;
+    const rainIntensity = this.enabled ? effective.rainIntensity ?? 0 : 0;
+    const wetness = THREE.MathUtils.clamp(context.hydrology?.surfaceWetness ?? effective.wetness ?? 0, 0, 1);
+    const puddleSource = context.getPuddles ? context.getPuddles() : [];
+    const fallback = this._fallbackPuddles(context, wetness);
+    const puddles = puddleSource.length ? puddleSource : fallback;
 
-    context.surfaces.setWetness(wetness);
-
-    if (rainIntensity <= 0.001 && wetness <= 0.001) {
+    if (rainIntensity <= 0.001 && wetness <= 0.001 && puddles.length === 0) {
       if (!this.idle) {
         this.idle = true;
         this.drops.visible = false;
@@ -295,10 +278,9 @@ export class RainEffect extends WeatherEffect {
     if (showDrops) {
       const u = this.dropUniforms;
       u.uTime.value = time;
-      u.uIntensity.value = rainIntensity;
-      u.uOpacity.value = 0.5 + 0.25 * rainIntensity;
+      u.uIntensity.value = Math.min(1, rainIntensity);
+      u.uOpacity.value = 0.5 + 0.25 * Math.min(1, rainIntensity);
       u.uWind.value.set(wind.x * 4.2, wind.z * 4.2);
-      // 雨幕体积自动取自景观包围盒：水平内收、顶部取到略低于树冠最高处，避免铺满整屏
       const insetX = (bounds.max.x - bounds.min.x) * 0.08;
       const insetZ = (bounds.max.z - bounds.min.z) * 0.08;
       const top = ground.y + (bounds.max.y - ground.y) * 0.78;
@@ -307,7 +289,8 @@ export class RainEffect extends WeatherEffect {
     }
 
     // ---------- 地面飞溅涟漪 ----------
-    const showSplashes = rainIntensity > 0.02;
+    const showRain = rainIntensity > 0.02;
+    const showSplashes = showRain;
     this.splashes.visible = showSplashes;
     if (showSplashes) {
       this.splashMaterial.opacity = Math.min(0.5, 0.16 + rainIntensity * 0.34);
@@ -348,19 +331,49 @@ export class RainEffect extends WeatherEffect {
       this.splashes.instanceMatrix.needsUpdate = true;
     }
 
-    // ---------- 水洼与涟漪 ----------
+    // ---------- 水洼（来自水文积水网格）----------
     if (this.puddleGroup) {
-      const visible = wetness > 0.015;
+      const visiblePuddles = puddles.slice(0, PUDDLE_POOL);
+      const visible = visiblePuddles.length > 0;
       this.puddleGroup.visible = visible;
       if (visible) {
-        this.puddleMaterial.opacity = Math.min(0.62, Math.max(0, (wetness - 0.05) / 0.6)) * 0.58;
-        for (const ripple of this.puddleRipples) {
-          const phase = ((time * ripple.speed + ripple.phaseOffset) % 1 + 1) % 1;
-          const scale = ripple.radius * (0.22 + 0.78 * phase);
-          ripple.mesh.scale.set(scale, 1, scale * ripple.aspect);
-          ripple.mesh.rotation.y = ripple.rotation;
-          const rippleStrength = Math.min(1, rainIntensity * 1.4);
-          ripple.material.opacity = Math.min(0.45, wetness * rippleStrength * 0.42 * (1 - phase) * (1 - phase));
+        let maxFill = 0;
+        for (let i = 0; i < this.puddles.length; i++) {
+          const holder = this.puddles[i];
+          const data = visiblePuddles[i];
+          if (!data) {
+            holder.mesh.visible = false;
+            continue;
+          }
+          holder.mesh.visible = true;
+          maxFill = Math.max(maxFill, data.fill ?? 0.5);
+          const rotation = data.rotation ?? (data.x * 1.7 + data.z * 0.9);
+          holder.mesh.position.set(data.x, data.y + 0.004, data.z);
+          holder.mesh.rotation.y = rotation;
+          const radius = Math.max(0.06, data.radius ?? 0.2);
+          holder.mesh.scale.set(radius, 1, radius * 0.7);
+        }
+        this.puddleMaterial.opacity = Math.min(0.62, 0.16 + 0.44 * maxFill) * (0.62 + 0.38 * Math.min(1, wetness + 0.2));
+
+        // 雨滴落在水洼上的同心涟漪：仅降雨时出现
+        const rippleActive = showRain && visiblePuddles.length > 0;
+        this.rippleMaterial.opacity = rippleActive
+          ? Math.min(0.42, 0.12 + rainIntensity * 0.32)
+          : 0;
+        for (let i = 0; i < this.ripples.length; i++) {
+          const ripple = this.ripples[i];
+          const data = visiblePuddles[i % Math.min(visiblePuddles.length, 6)];
+          if (!rippleActive || !data) {
+            ripple.mesh.visible = false;
+            continue;
+          }
+          const ring = ripple.mesh;
+          ring.visible = true;
+          const phase = ((time * ripple.speed + ripple.phaseOffset + (data.x + data.z) * 0.3) % 1 + 1) % 1;
+          const radius = Math.max(0.06, data.radius ?? 0.2) * (0.25 + 0.75 * phase);
+          ring.position.set(data.x, (data.y ?? ground.y) + 0.012, data.z);
+          ring.rotation.y = data.rotation ?? (data.x * 1.7 + data.z * 0.9);
+          ring.scale.set(radius, 1, radius * 0.7);
         }
       }
     }
@@ -370,8 +383,10 @@ export class RainEffect extends WeatherEffect {
 
   disable() {
     this.enabled = false;
-    this.context?.surfaces.setWetness(0);
     this.idle = false;
+    if (this.drops) this.drops.visible = false;
+    if (this.splashes) this.splashes.visible = false;
+    if (this.puddleGroup) this.puddleGroup.visible = false;
   }
 
   enable() {
@@ -380,7 +395,16 @@ export class RainEffect extends WeatherEffect {
   }
 
   dispose() {
-    this._disposePuddles();
+    if (this.puddleGroup) {
+      this.puddleGroup.removeFromParent();
+      this.puddleGroup = null;
+    }
+    this.puddleMaterial?.dispose();
+    this.rippleMaterial?.dispose();
+    this._puddleGeo?.dispose();
+    this._ringGeo?.dispose();
+    this.puddles = [];
+    this.ripples = [];
     if (this.drops) {
       this.drops.geometry.dispose();
       this.drops.material.dispose();
@@ -393,7 +417,5 @@ export class RainEffect extends WeatherEffect {
       this.splashes.removeFromParent();
       this.splashes = null;
     }
-    this._puddleGeo?.dispose();
-    this._ringGeo?.dispose();
   }
 }

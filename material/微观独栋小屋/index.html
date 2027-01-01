@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>微观独栋小屋 · 微缩景观与动态天气</title>
+    <title>微观独栋小屋 · 地理环境驱动的微缩景观</title>
     <meta
       name="description"
-      content="模块化 Three.js 微缩景观与动态天气展示系统：Low Poly 独栋小屋沙盘，支持日光/月光切换与风、雨、雪、霜天气效果。"
+      content="地理环境驱动的 Three.js 微缩景观模拟系统：支持经纬度、日期时间、太阳与月亮、二十四节气、气候、气象与地表水文。"
     />
     <link
       rel="icon"
@@ -17,22 +17,28 @@
   <body>
     <canvas id="scene" aria-label="低多边形风格的独栋小屋微缩庭院沙盘"></canvas>
 
-    <header class="hud hud--top">
-      <div class="brand">
-        <span class="brand__badge" aria-hidden="true">
-          <svg viewBox="0 0 40 40" fill="none">
-            <path d="M6 20.5 20 9l14 11.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M11 19.5V30h18V19.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
-            <path d="M17.5 30v-7h5v7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-            <path d="M4 33.5c5-1.6 9.5-1.6 14 0s11 1.6 18 0" stroke="var(--sage)" stroke-width="2.2" stroke-linecap="round" />
-          </svg>
-        </span>
-        <div class="brand__text">
-          <h1>微观独栋小屋</h1>
-          <p>微缩景观 · 光照与天气</p>
+    <div class="hud-left">
+      <header class="hud hud--top">
+        <div class="brand">
+          <span class="brand__badge" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <path d="M6 20.5 20 9l14 11.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M11 19.5V30h18V19.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
+              <path d="M17.5 30v-7h5v7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+              <path d="M4 33.5c5-1.6 9.5-1.6 14 0s11 1.6 18 0" stroke="var(--sage)" stroke-width="2.2" stroke-linecap="round" />
+            </svg>
+          </span>
+          <div class="brand__text">
+            <h1>微观独栋小屋</h1>
+            <p>地理 · 天文 · 气象 · 水文</p>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <div id="dashboard" class="dashboard" aria-live="polite"></div>
+    </div>
+
+    <div id="compass" class="compass" aria-label="场景指南针"></div>
 
     <button
       type="button"

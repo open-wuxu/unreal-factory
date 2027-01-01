@@ -267,51 +267,54 @@ AAC 48 kHz 立体声），`deliverables/yishu-liujin-1080p60-silent.mp4` 是无�
 调试入口 `window.__qingyun`；`?film=1&capture=1` 下暴露 `window.__capture.renderAt(t)`。
 导出命令见 `material/诛仙青云山七峰/README.md`。
 
-## 微观独栋小屋（独立 Three.js 项目 · 微缩景观与动态天气引擎）
+## 微观独栋小屋（独立 Three.js 项目 · 地理环境驱动的微缩景观模拟系统）
 
-`material/微观独栋小屋/` 是独立的 Vite + Three.js 项目：模块化微缩景观与动态天气展示系统，
-第一期景观为 Low Poly 独栋小屋微缩庭院，需求见 `prompt/微缩景观引擎/微缩场景引擎.md`，
-详细模块说明与扩展指南见该目录 `README.md`。
+`material/微观独栋小屋/` 是独立的 Vite + Three.js 项目：模块化微缩景观与气象 / 水文模拟系统。
+第一期景观是 Low Poly 独栋小屋微缩庭院。需求见 `prompt/微缩景观引擎/气象引擎升级.md`
+（基础能力见 `微缩场景引擎.md`），详细原理、API 与扩展指南见该目录 `README.md`。
 
 模块边界（`src/`）：
-- `core/RenderManager.js`（渲染器 / 阴影 / 色调映射）、`core/SceneManager.js`（场景生命周期、
-  景观切换与资源释放、挂载环境与相机）、`core/EnvironmentManager.js`（environment 配置协调光照、
-  天气与表面材质，带 `fastForward(seconds)` 便于截图测试）。
-- `landscapes/LandscapeBase.js`（统一接口：build / update / getGroup / getBounds /
-  getSurfaceDescriptors / getGround / getFitSamples / setInteriorLightLevel / dispose）、
-  `LandscapeRegistry.js`、`CottageLandscape.js` 与 `landscapes/cottage/*`（几何与原始材质）。
-  `terrainHeight(x, z)` 在 `landscapes/cottage/terrain.js`。
-- `environment/lighting/`（LightingSystem + 清晨 / 正午 / 黄昏 / 月夜预设，`lighting.azimuth`
-  与 `wind.direction` 均从 +X 朝 +Z 计量；`lighting.intensity` 为倍率，1.5 对应基准强度）。
-- `environment/weather/`（WeatherSystem 平滑天气状态与共享风场；WindEffect / RainEffect /
-  SnowEffect / FrostEffect 各自独立，粒子范围取自 `getBounds()` / `getGround()`，禁止写死景观坐标）。
-- `environment/materials/`（EnvironmentMaterial 通过 onBeforeCompile 片元混合湿润 / 积雪 / 霜冻；
-  SurfaceRegistry 按 `userData.environment` 的 wettable / snowable / frostable 标签包装材质，
-  `restore()` 可还原原始材质；`uEnvGroundY` 随景观地面高度更新）。
-- `environment/presets/environmentPresets.js`（六个环境预设，纯参数）；`controls/`（CameraController
-  正交相机 + 安全区避让 + 自动环绕；GUIController 自定义面板与快捷键）；`config/sceneConfig.js`
-  （渲染 / 相机 / environment 默认值与取值范围）。
+- `core/`：`SimulationClock`（现实时间 / 模拟时间 / 渲染帧 + 固定 1 模拟秒步长）、`EnvironmentState`（统一快照）、
+  `EnvironmentManager`（协调层：推进系统、处理时间跳转 / 预设 / 过程、写统一状态）、`SceneManager`、`RenderManager`、`EventBus`。
+- `geography/`：`GeographySystem` + `CoordinateSystem`。世界坐标 X 东、Z 南、Y 上；**真北 = -Z**；
+  天文 / 气候 / 景观朝向统一“真北 0° 顺时针”。景观朝向 `orientation` 是正面（局部 +Z）所指方位角，默认 180°（坐北朝南），
+  `group.rotation.y = π - orientation`，旋转景观不改变真实太阳方位。风为气象来向（90° 来风 → 流向 -X）。
+- `time/`：`TimeSystem`（UTC epoch + IANA 时区，本地时钟换算、倍速 1/10/60/3600、暂停 / 步进 / 实时同步）、
+  `SolarTermSystem`（按太阳视黄经 15° 二分求节气，返回上界避免交界误差）。
+- `astronomy/`：NOAA 太阳位置 / 日出日落 / 晨昏蒙影 / 极昼极夜；低精度月球轨道 + 月相 / 月出月落。
+- `climate/`：8 个气候型参数表（含 oceanic）+ 日缓存气候计算（季节相位、海拔 6.5°C/km、降水月权重、覆盖）。
+- `weather/WeatherSystem.js`：气象状态模型（自动确定性离线模拟 / 手动覆盖 / 真实数据 provider，失败或过期明确回退）。
+- `hydrology/`：24×24 网格水量平衡（截留→下渗→洼蓄→D8 最陡下降径流→蒸发→融雪→霜/露），
+  屋顶经 `getEnvironmentAnchors().roofs` 面积 + 4 檐口锚点集水；`WaterBalance.diagnose()` 校验闭合误差。
+  注意：降雪本身不增加地表湿润度，只有液态降水 / 融雪 / 外来径流才会；低洼汇水点保留约 2.5mm 后溢流。
+- `environment/lighting/LightingSystem.js`：自动模式按太阳 / 月亮高度方位、云量、降水、能见度动态计算，
+  **太阳或月亮几何高度 ≤ 0° 时方向光强度为 0**；室内灯光由 `setInteriorLightLevel` 统一驱动；保留手动光照预设。
+- `environment/weather/`：`WeatherEffects`（调度 + 共享风场）+ `WindEffect / RainEffect / SnowEffect / FrostEffect / FogEffect`。
+  雨丝 `uWind = windField×4.2`、雪花 `uWind = windField×1.8`，水洼位置来自 `HydrologySystem.getPuddleCells()`。
+- `environment/materials/`：`EnvironmentMaterial`（湿润 / 凝露 / 季节 / 霜 / 积雪 uniform，缓存键 `env-surface-v2`）、
+  `SurfaceRegistry`（按“原始材质 + 能力组合”分组包装，`restore()` 还原）、`surfaces/SurfaceResponse`（平滑视觉与季节色）。
+- `landscapes/`：`LandscapeBase` 统一接口（`getTerrain / getGround / getEnvironmentAnchors / setOrientation / getFitSamples`），
+  `CottageLandscape` 声明地表分区（草地 / 土壤 / 石板 / 木平台 / 屋顶 / 植被等）、屋顶集水锚点与 4 处浅洼地。
+- `rendering/`：`EnvironmentRenderer`（光照 + 场景雾容器 + 太阳轨迹 `SunPath`）；`controls/`（CameraController、GUIController）；
+  `ui/`（`Compass` 指南针、`EnvironmentDashboard` 仪表盘）；`data/`（城市 / 天气条件 / 场景与过程预设定参数）。
+
+统一状态：`EnvironmentManager.getState()` 返回 `geography / time / astronomy / climate / weather / hydrology / lighting /
+surface / effects / controls` 快照；UI 只读此状态。`weather` 带 `dataSource / updatedAt / isRealData / fallbackReason`；
+`hydrology` 带 `units` 与 `balance`。时间跳转、城市 / 场景预设、景观切换、朝向变化都按规则重置水文（`resetReason`）。
+
+验收：`npm run verify:scene`（现为 58 项，配合 `npm run dev -- --port 5188 --strictPort`，或
+`node scripts/verify-scene.mjs --file ./微观独栋小屋.html`）；`npm run build:single` 生成可双击单文件
+`微观独栋小屋.html`（根目录与 `dist/` 各一份）。调试入口 `window.__app`（兼容 `window.__cottage`）。
+`deliverables/` 被根 `.gitignore` 忽略。
 
 渲染注意：
-- **屋顶板必须相对山墙斜面沿法线抬高一个板厚**，否则山墙斜面与屋面共面会 z-fighting，屋顶发白。
-- 阴影用 `PCFShadowMap`（r186 中 `PCFSoftShadowMap` 已废弃），`shadowMap.autoUpdate` 保持默认 true。
-- 通用材质里世界法线由 `dFdx/dFdy(vEnvWorldPos)` 求得；贴地积雪只作用在地面以上 0.03–0.3 范围
-  （用 `uEnvGroundY` 相对高度），不要把地面以下（底座岩层侧面）也染白。
-- 相机取景用 `LandscapeBase.getFitSamples()` 的真实顶点采样求投影轮廓中心与一周最大视幅
-  （包围盒“虚角”会让构图偏移）；`CameraController.setInsets()` 按面板占用区域把沙盘居中到安全区。
-- `EnvironmentMaterial` 的 uv 无关、不依赖具体景观；风对象只通过 `userData.environment.wind`
-  声明 `kind: "tree" | "flower" | "instanced"` 与幅度 / 频率 / 相位。
-- 单文件构建 `scripts/build-standalone.mjs` 内联 JS 时必须用函数式 `String.replace`，防止压缩代码中的
-  `$&` 等序列破坏内联结果。
-- 无外部模型 / 贴图：全部几何、材质、落影贴图、粒子均为程序化生成；围栏与草丛用 `InstancedMesh`，
-  其余静态构件按材质 `mergeParts` 合并。
-
-调试入口 `window.__app`（兼容别名 `window.__cottage`）：`THREE / LandscapeBase / registry /
-renderManager / sceneManager / environmentManager / cameraController / gui / switchLandscape /
-fastForward(seconds) / getState()`。`npm run build:single` 生成可直接双击打开的单文件
-`微观独栋小屋.html`（根目录与 `dist/` 各一份）；`npm run verify:scene`（配合
-`npm run dev -- --port 5188 --strictPort`，或 `node scripts/verify-scene.mjs --file ./微观独栋小屋.html`）
-跑 57 项 Playwright 验收与截图；`?ui=0` 隐藏界面用于干净截图。`deliverables/` 被根 `.gitignore` 忽略。
+- 屋顶板相对山墙斜面沿法线抬高一个板厚，避免 z-fighting；`shadowMap.autoUpdate` 保持 true；方向光始终
+  `castShadow = true`，只通过 `shadow.intensity` 调整，避免运行时切换阴影重编译材质。
+- 通用材质世界法线由 `dFdx/dFdy(vEnvWorldPos)` 求得；贴地积雪只作用在地面以上 0.03–0.3，不染白底座岩层。
+- `SimulationClock` 每帧最多 120 固定步长，超出时同步压低本帧模拟时间，保证时间与水文一致；
+  `HydrologySystem.step(..., {deferSnapshot:true})` 在高倍速多步时只在最后一步汇总快照（性能关键）。
+- 单文件构建内联 JS 必须用函数式 `String.replace`，防止 `$&` 等序列破坏内联结果。
+- 全部几何、材质、贴图、雾贴图、粒子程序化生成；围栏与草丛用 `InstancedMesh`，静态构件按材质合并。
 
 ## 授权
 

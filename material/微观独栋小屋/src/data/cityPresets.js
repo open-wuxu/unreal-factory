@@ -1,0 +1,136 @@
+/**
+ * 城市地理预设：只包含地理位置、时区与气候区域参数，
+ * 不绑定任何天气效果或太阳位置；场景日期 / 时间由典型场景预设单独指定。
+ */
+export const CITY_PRESETS = {
+  tianjin: {
+    id: "tianjin",
+    name: "天津",
+    region: "中国 · 华北",
+    latitude: 39.12,
+    longitude: 117.2,
+    elevation: 10,
+    timezone: "Asia/Shanghai",
+    climateId: "temperateMonsoon",
+    climateOverrides: { annualMean: 12.6, seasonalAmplitude: 14.6 },
+  },
+  tokyo: {
+    id: "tokyo",
+    name: "东京",
+    region: "日本 · 关东",
+    latitude: 35.68,
+    longitude: 139.69,
+    elevation: 40,
+    timezone: "Asia/Tokyo",
+    climateId: "subtropicalMonsoon",
+    climateOverrides: { annualMean: 16.2, seasonalAmplitude: 9.5 },
+  },
+  hainan: {
+    id: "hainan",
+    name: "海南 · 三亚",
+    region: "中国 · 海南岛",
+    latitude: 18.25,
+    longitude: 109.51,
+    elevation: 10,
+    timezone: "Asia/Shanghai",
+    climateId: "tropical",
+    climateOverrides: { annualMean: 26.2, seasonalAmplitude: 2.8 },
+  },
+  harbin: {
+    id: "harbin",
+    name: "哈尔滨",
+    region: "中国 · 东北",
+    latitude: 45.8,
+    longitude: 126.53,
+    elevation: 150,
+    timezone: "Asia/Shanghai",
+    climateId: "temperateMonsoon",
+    climateOverrides: { annualMean: 5.4, seasonalAmplitude: 17.2 },
+  },
+  lhasa: {
+    id: "lhasa",
+    name: "拉萨",
+    region: "中国 · 青藏高原",
+    latitude: 29.65,
+    longitude: 91.13,
+    elevation: 3650,
+    timezone: "Asia/Shanghai",
+    climateId: "plateau",
+    climateOverrides: { annualMean: 8.0, seasonalAmplitude: 8.2 },
+  },
+  singapore: {
+    id: "singapore",
+    name: "新加坡",
+    region: "新加坡 · 赤道",
+    latitude: 1.35,
+    longitude: 103.82,
+    elevation: 15,
+    timezone: "Asia/Singapore",
+    climateId: "tropical",
+    climateOverrides: { annualMean: 27.6, seasonalAmplitude: 0.5 },
+  },
+  sydney: {
+    id: "sydney",
+    name: "悉尼",
+    region: "澳大利亚 · 东岸",
+    latitude: -33.87,
+    longitude: 151.21,
+    elevation: 20,
+    timezone: "Australia/Sydney",
+    climateId: "oceanic",
+    climateOverrides: { annualMean: 18.2, seasonalAmplitude: 5.4 },
+  },
+};
+
+export const CITY_PRESET_LIST = Object.values(CITY_PRESETS);
+
+/** 其他常用城市，补充在下拉框里 */
+export const EXTRA_CITY_PRESETS = {
+  london: {
+    id: "london",
+    name: "伦敦",
+    region: "英国 · 英格兰",
+    latitude: 51.51,
+    longitude: -0.13,
+    elevation: 25,
+    timezone: "Europe/London",
+    climateId: "temperateContinental",
+    climateOverrides: { annualMean: 11.0, seasonalAmplitude: 6.5 },
+  },
+  rome: {
+    id: "rome",
+    name: "罗马",
+    region: "意大利 · 拉齐奥",
+    latitude: 41.9,
+    longitude: 12.5,
+    elevation: 30,
+    timezone: "Europe/Rome",
+    climateId: "mediterranean",
+    climateOverrides: { annualMean: 15.8, seasonalAmplitude: 8.6 },
+  },
+  tromso: {
+    id: "tromso",
+    name: "特罗姆瑟",
+    region: "挪威 · 北极圈",
+    latitude: 69.65,
+    longitude: 18.96,
+    elevation: 10,
+    timezone: "Europe/Oslo",
+    climateId: "polar",
+    climateOverrides: { annualMean: 2.5, seasonalAmplitude: 8.5 },
+  },
+  urumqi: {
+    id: "urumqi",
+    name: "乌鲁木齐",
+    region: "中国 · 西北",
+    latitude: 43.83,
+    longitude: 87.62,
+    elevation: 800,
+    timezone: "Asia/Shanghai",
+    climateId: "temperateContinental",
+    climateOverrides: { annualMean: 7.5, seasonalAmplitude: 18.0 },
+  },
+};
+
+export const ALL_CITY_PRESETS = { ...CITY_PRESETS, ...EXTRA_CITY_PRESETS };
+export const ALL_CITY_PRESET_LIST = Object.values(ALL_CITY_PRESETS);

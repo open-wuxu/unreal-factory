@@ -55,14 +55,24 @@ export class SceneManager {
     this.landscape = landscape;
     this.currentId = id;
 
-    const bounds = landscape.getBounds();
+    // 先由环境系统应用地理朝向并绑定（可能旋转景观组），再取包围盒与取景采样
     this.services.environmentManager?.attachLandscape(landscape);
+    const bounds = landscape.getBounds();
     const fitSamples = landscape.getFitSamples?.() ?? null;
     this.services.cameraController?.setLandscapeBounds(bounds, fitSamples);
 
     const detail = { id, landscape, bounds };
     for (const listener of this.listeners) listener(detail);
     return landscape;
+  }
+
+  /** 景观朝向等运行时变化后，重新计算包围盒、光照 / 天气范围与相机取景。 */
+  refreshFraming() {
+    if (!this.landscape) return;
+    const bounds = this.landscape.getBounds();
+    this.services.environmentManager?.refreshLandscapeBounds?.(bounds);
+    const fitSamples = this.landscape.getFitSamples?.() ?? null;
+    this.services.cameraController?.setLandscapeBounds(bounds, fitSamples);
   }
 
   update(deltaTime, environmentState) {

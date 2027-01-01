@@ -1,7 +1,7 @@
 /**
  * 天气效果统一生命周期接口。
- * 每种天气（风 / 雨 / 雪 / 霜）都是独立的 WeatherEffect，
- * 由 WeatherSystem 统一注册、启停、传参、更新与释放。
+ * 每种天气视觉（风 / 雨 / 雪 / 霜 / 雾）都是独立的 WeatherEffect，
+ * 由 WeatherEffects 统一注册、启停、传参、更新与释放。
  */
 export class WeatherEffect {
   constructor(name) {
