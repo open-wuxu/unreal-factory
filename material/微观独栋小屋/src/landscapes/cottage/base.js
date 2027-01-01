@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { createRandom, valueNoise2 } from "../utils/random.js";
+import { createRandom, valueNoise2 } from "../../utils/random.js";
 import { BASE, smoothstep, terrainHeight } from "./terrain.js";
 
 const GRID = 32;
@@ -243,10 +243,13 @@ export function createBase(materials, { withShadow = true } = {}) {
     metalness: 0,
   });
 
+  const SURFACE = { wettable: true, snowable: true, frostable: true };
+
   const grass = new THREE.Mesh(createGrassTop(), vertexMaterial);
   grass.name = "grass-top";
   grass.receiveShadow = true;
   grass.castShadow = false;
+  grass.userData.environment = { ...SURFACE };
   group.add(grass);
 
   const strataParts = [createStrataGeometry(), ...createEmbeddedRocks()];
@@ -254,6 +257,7 @@ export function createBase(materials, { withShadow = true } = {}) {
   strata.name = "strata";
   strata.receiveShadow = true;
   strata.castShadow = false;
+  strata.userData.environment = { ...SURFACE };
   group.add(strata);
   strataParts.forEach((g) => g.dispose());
 
@@ -279,6 +283,7 @@ export function createBase(materials, { withShadow = true } = {}) {
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.set(0.28, -BASE.depth - 0.03, -0.36);
     shadow.renderOrder = -1;
+    shadow.userData.excludeFromBounds = true;
     group.add(shadow);
   }
 

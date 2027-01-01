@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "微观独栋小屋 —— Low Poly 微缩庭院沙盘（Three.js 正交等距场景）",
+  "description": "微观独栋小屋 —— 模块化 Three.js 微缩景观与动态天气展示系统（光照 / 天气 / 材质 / 相机解耦）",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -1,4 +1,4 @@
-import { valueNoise2 } from "../utils/random.js";
+import { valueNoise2 } from "../../utils/random.js";
 
 /** 方形沙盘底座尺寸与侧面分层（自上而下：草皮、表土、黏土、岩石）。 */
 export const BASE = {

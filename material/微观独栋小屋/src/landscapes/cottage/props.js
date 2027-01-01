@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { YARD } from "../config.js";
-import { boxAt, mergeParts, placeGeometry } from "../utils/geometry.js";
+import { YARD } from "./layout.js";
+import { boxAt, mergeParts, placeGeometry } from "../../utils/geometry.js";
 
 /** 庭院木桌与两把椅子。 */
 export function createProps(materials) {

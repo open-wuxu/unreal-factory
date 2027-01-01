@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { HOUSE } from "../config.js";
-import { boxAt, mergeParts, placeGeometry } from "../utils/geometry.js";
+import { HOUSE } from "./layout.js";
+import { boxAt, mergeParts, placeGeometry } from "../../utils/geometry.js";
 
 const {
   x: HOUSE_X,

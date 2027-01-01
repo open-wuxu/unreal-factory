@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { YARD } from "../config.js";
-import { boxAt, mergeParts, placeGeometry } from "../utils/geometry.js";
-import { createRandom } from "../utils/random.js";
+import { YARD } from "./layout.js";
+import { boxAt, mergeParts, placeGeometry } from "../../utils/geometry.js";
+import { createRandom } from "../../utils/random.js";
 
 /** 围栏分段：矩形四边 + 正面留出院门开口。 */
 function buildFenceSegments() {

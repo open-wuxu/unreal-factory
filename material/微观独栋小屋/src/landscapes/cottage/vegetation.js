@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { HOUSE, YARD } from "../config.js";
-import { boxAt, createTubeGeometry, mergeParts, normalizeGeometry } from "../utils/geometry.js";
-import { createRandom } from "../utils/random.js";
+import { HOUSE, YARD } from "./layout.js";
+import { boxAt, createTubeGeometry, mergeParts, normalizeGeometry } from "../../utils/geometry.js";
+import { createRandom } from "../../utils/random.js";
 import { terrainHeight } from "./terrain.js";
 
 /** 三棵高低错落的树：东侧由后向前逐渐变矮。 */
@@ -127,10 +127,89 @@ const WILDFLOWERS = [
   { x: 5.1, z: -2.0, key: "flowerPink", h: 0.13 },
 ];
 
+const FLOWER_COLORS = {
+  flowerPink: 0xd9a3a0,
+  flowerYellow: 0xe4c67f,
+  flowerLavender: 0xb4a5c5,
+  flowerCream: 0xf2e8d6,
+  flowerCoral: 0xd9a58d,
+};
+
+/** 给非索引几何体写入统一顶点色（线性工作色彩空间），供 vertexColors 材质使用。 */
+function tintGeometry(geometry, colorHex, brightness = 1) {
+  const g = normalizeGeometry(geometry, false);
+  const color = new THREE.Color(colorHex).multiplyScalar(brightness);
+  const count = g.attributes.position.count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = color.r;
+    colors[i * 3 + 1] = color.g;
+    colors[i * 3 + 2] = color.b;
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return g;
+}
+
+/**
+ * 单株低多边形花卉几何体：原点位于根部，茎、叶、花头合并为一个几何体（顶点色）。
+ * 每株独立成网格，便于风场按各自的相位轻柔摆动。
+ */
+function createFlowerGeometry({ height, bloomRadius, bloomColor, leafCount = 2, leafSize = 1, stemRadius = 1, rng }) {
+  const stemColor = 0x7f9a75;
+  const leafColor = 0x88a47f;
+  const stem = new THREE.CylinderGeometry(0.011 * stemRadius, 0.014 * stemRadius, height, 5);
+  stem.translate(0, height / 2, 0);
+  const parts = [tintGeometry(stem, stemColor)];
+
+  const bloom = new THREE.IcosahedronGeometry(1, 0);
+  bloom.scale(bloomRadius, bloomRadius * 0.76, bloomRadius);
+  bloom.rotateY(rng.range(0, Math.PI * 2));
+  bloom.translate(0, height + bloomRadius * 0.45, 0);
+  parts.push(tintGeometry(bloom, bloomColor, rng.range(0.95, 1.05)));
+
+  for (let k = 0; k < leafCount; k++) {
+    const leaf = new THREE.IcosahedronGeometry(1, 0);
+    leaf.scale(0.075 * leafSize, 0.02 * leafSize, 0.04 * leafSize);
+    leaf.rotateZ(rng.sign() * rng.range(0.35, 0.75));
+    leaf.rotateY(rng.range(0, Math.PI * 2));
+    leaf.translate(
+      rng.range(-0.03, 0.03) * leafSize,
+      height * rng.range(0.28, 0.52),
+      rng.range(-0.03, 0.03) * leafSize,
+    );
+    parts.push(tintGeometry(leaf, leafColor, rng.range(0.9, 1.08)));
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  return merged;
+}
+
+function tagFlowerWind(mesh, rng) {
+  mesh.userData.environment = {
+    ...(mesh.userData.environment ?? {}),
+    windResponsive: true,
+    wind: {
+      kind: "flower",
+      amplitude: rng.range(0.16, 0.24),
+      frequency: rng.range(1.5, 2.1),
+      phase: rng.range(0, Math.PI * 2),
+    },
+  };
+}
+
 function createTree(def, materials, blobGeometry) {
   const group = new THREE.Group();
   group.name = def.key;
   group.position.set(def.x, terrainHeight(def.x, def.z), def.z);
+  group.userData.environment = {
+    windResponsive: true,
+    wind: {
+      kind: "tree",
+      amplitude: def.key === "tree-tall" ? 0.016 : def.key === "tree-medium" ? 0.02 : 0.027,
+      frequency: 0.82 + def.phase * 0.08,
+      phase: def.phase,
+    },
+  };
 
   const trunkParts = [
     createTubeGeometry(
@@ -317,44 +396,38 @@ function createGrassTufts(materials) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   mesh.name = "grass-tufts";
+  mesh.userData.environment = {
+    windResponsive: true,
+    wind: { kind: "instanced", amplitude: 0.34, frequency: 1.55, phase: 0.0 },
+  };
   return mesh;
 }
 
 function createWildflowers(materials) {
   const rng = createRandom(137);
-  const buckets = new Map();
-  const add = (key, geo) => {
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(geo);
-  };
+  const group = new THREE.Group();
+  group.name = "wildflowers";
 
   for (const f of WILDFLOWERS) {
     const gy = terrainHeight(f.x, f.z);
     const h = f.h * rng.range(0.9, 1.12);
-    const stem = new THREE.CylinderGeometry(0.011, 0.014, h, 4);
-    stem.translate(f.x, gy + h / 2, f.z);
-    add("stem", stem);
-
     const r = rng.range(0.04, 0.052);
-    const bloom = new THREE.IcosahedronGeometry(1, 0);
-    bloom.scale(r, r * 0.72, r);
-    bloom.rotateY(rng.range(0, Math.PI * 2));
-    bloom.translate(f.x, gy + h + r * 0.5, f.z);
-    add(f.key, bloom);
-
-    const leaf = new THREE.IcosahedronGeometry(1, 0);
-    leaf.scale(0.055, 0.016, 0.03);
-    leaf.rotateZ(rng.sign() * rng.range(0.4, 0.8));
-    leaf.rotateY(rng.range(0, Math.PI * 2));
-    leaf.translate(f.x, gy + h * 0.42, f.z);
-    add("stem", leaf);
-  }
-
-  const group = new THREE.Group();
-  group.name = "wildflowers";
-  for (const [key, parts] of buckets) {
-    const mesh = mergeParts(parts, materials[key]);
-    if (mesh) group.add(mesh);
+    const geometry = createFlowerGeometry({
+      height: h,
+      bloomRadius: r,
+      bloomColor: FLOWER_COLORS[f.key],
+      leafCount: 1,
+      leafSize: 0.78,
+      stemRadius: 0.85,
+      rng,
+    });
+    const mesh = new THREE.Mesh(geometry, materials.flower);
+    mesh.name = `wildflower-${f.key}`;
+    mesh.position.set(f.x, gy, f.z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    tagFlowerWind(mesh, rng);
+    group.add(mesh);
   }
   return group;
 }
@@ -401,7 +474,14 @@ function createFlowerBed(materials) {
     add(m.key, g);
   }
 
-  // 花坛花卉
+  const group = new THREE.Group();
+  group.name = "flower-bed";
+  for (const [key, parts] of buckets) {
+    const mesh = mergeParts(parts, materials[key]);
+    if (mesh) group.add(mesh);
+  }
+
+  // 花坛花卉：每株花独立成网格，原位为根部，方便风场摆动
   const palette = ["flowerPink", "flowerCream", "flowerYellow", "flowerLavender", "flowerCoral"];
   const placed = [];
   let guard = 0;
@@ -412,68 +492,44 @@ function createFlowerBed(materials) {
     placed.push({ dx, dz });
   }
   placed.forEach((p, i) => {
-    const x = cx + p.dx;
-    const z = cz + p.dz;
     const h = rng.range(0.2, 0.34) + (-p.dz / 0.5) * 0.05;
-    const stem = new THREE.CylinderGeometry(0.011, 0.014, h, 5);
-    stem.translate(x, soilTop + h / 2, z);
-    add("stem", stem);
-
     const key = palette[i % palette.length];
     const r = rng.range(0.06, 0.085);
-    const bloom = new THREE.IcosahedronGeometry(1, 0);
-    bloom.scale(r, r * 0.76, r);
-    bloom.rotateY(rng.range(0, Math.PI * 2));
-    bloom.translate(x, soilTop + h + r * 0.45, z);
-    add(key, bloom);
-
-    for (let k = 0; k < 2; k++) {
-      const leaf = new THREE.IcosahedronGeometry(1, 0);
-      leaf.scale(rng.range(0.075, 0.1), 0.02, rng.range(0.035, 0.05));
-      leaf.rotateZ(rng.sign() * rng.range(0.35, 0.75));
-      leaf.rotateY(rng.range(0, Math.PI * 2));
-      leaf.translate(x + rng.range(-0.03, 0.03), soilTop + h * rng.range(0.28, 0.52), z + rng.range(-0.03, 0.03));
-      add("stem", leaf);
-    }
+    const geometry = createFlowerGeometry({
+      height: h,
+      bloomRadius: r,
+      bloomColor: FLOWER_COLORS[key],
+      leafCount: 2,
+      leafSize: 1.15,
+      stemRadius: 1,
+      rng,
+    });
+    const mesh = new THREE.Mesh(geometry, materials.flower);
+    mesh.name = `flower-bed-${key}`;
+    mesh.position.set(cx + p.dx, soilTop, cz + p.dz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    tagFlowerWind(mesh, rng);
+    group.add(mesh);
   });
-
-  const group = new THREE.Group();
-  group.name = "flower-bed";
-  for (const [key, parts] of buckets) {
-    const mesh = mergeParts(parts, materials[key]);
-    if (mesh) group.add(mesh);
-  }
   return group;
 }
 
 /**
  * 植被子系统：三棵高低错落的小树、灌木、石块、草丛、野花与小院花坛。
- * 返回 { group, update(elapsed) }，update 让树冠随微风轻摆。
+ * 植物只通过 userData.environment 声明“可受风”与摆动参数，
+ * 实际摇曳由独立天气模块（WindEffect）驱动，不在景观内写死风场逻辑。
  */
 export function createVegetation(materials) {
   const group = new THREE.Group();
   group.name = "vegetation";
 
   const blobGeometry = new THREE.IcosahedronGeometry(1, 0);
-  const trees = [];
-  for (const def of TREE_DEFS) {
-    const tree = createTree(def, materials, blobGeometry);
-    group.add(tree);
-    trees.push({ group: tree, phase: def.phase });
-  }
+  for (const def of TREE_DEFS) group.add(createTree(def, materials, blobGeometry));
   group.add(createBushes(materials, blobGeometry));
   group.add(createRocks(materials, blobGeometry));
   group.add(createGrassTufts(materials));
   group.add(createWildflowers(materials));
   group.add(createFlowerBed(materials));
-
-  return {
-    group,
-    update(elapsed) {
-      for (const { group: tree, phase } of trees) {
-        tree.rotation.z = Math.sin(elapsed * 0.6 + phase) * 0.007;
-        tree.rotation.x = Math.cos(elapsed * 0.47 + phase * 1.3) * 0.004;
-      }
-    },
-  };
+  return group;
 }

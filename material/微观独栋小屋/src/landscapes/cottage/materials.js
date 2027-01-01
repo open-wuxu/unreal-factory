@@ -62,6 +62,8 @@ export function createMaterials() {
     flowerLavender: flat(0xb4a5c5),
     flowerCream: flat(0xf2e8d6),
     flowerCoral: flat(0xd9a58d),
+    /** 带顶点色的整株花卉材质：每株花单独成网格，便于被风场独立摆动 */
+    flower: flat(0xffffff, { vertexColors: true, roughness: 0.88 }),
     grass: flat(0xffffff, { roughness: 0.92 }),
   };
 }

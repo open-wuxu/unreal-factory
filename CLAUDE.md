@@ -14,7 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   master 下的同名目录只有本地构建产物，没有源码。详见「上海外滩 v3.0」一节。
 - `material/枫桥夜泊/` — 独立的《枫桥夜泊》三维诗词短片项目，详见后文。
 - `material/一树鎏金·秋日银杏树/` — 独立的程序化秋日银杏树展示与 30 秒短片，详见后文。
-- `material/微观独栋小屋/` — 独立的 Low Poly 独栋小屋微缩庭院沙盘，详见后文。
+- `material/微观独栋小屋/` — 独立的微缩景观与动态天气展示系统（光照 / 天气 / 材质 / 相机解耦），详见后文。
 - 代码中出现的 `UnrealBloomPass` 是 three.js 自带的后处理通道，同样与 Unreal Engine 无关。
 
 ## 文档与提示词
@@ -267,30 +267,51 @@ AAC 48 kHz 立体声），`deliverables/yishu-liujin-1080p60-silent.mp4` 是无�
 调试入口 `window.__qingyun`；`?film=1&capture=1` 下暴露 `window.__capture.renderAt(t)`。
 导出命令见 `material/诛仙青云山七峰/README.md`。
 
-## 微观独栋小屋（独立 Three.js 项目）
+## 微观独栋小屋（独立 Three.js 项目 · 微缩景观与动态天气引擎）
 
-`material/微观独栋小屋/` 是独立的 Vite + Three.js 项目：Low Poly 微缩庭院沙盘，
-需求见 `prompt/微观独栋小屋.md`，说明见该目录 `README.md`。
+`material/微观独栋小屋/` 是独立的 Vite + Three.js 项目：模块化微缩景观与动态天气展示系统，
+第一期景观为 Low Poly 独栋小屋微缩庭院，需求见 `prompt/微缩景观引擎/微缩场景引擎.md`，
+详细模块说明与扩展指南见该目录 `README.md`。
 
-场景基准：方形底座 12 × 12、厚 1.3（顶面 y = 0），房屋位于 (-0.5, -1.5)，正面朝 +Z；
-地形唯一真值是 `src/world/terrain.js` 的 `terrainHeight(x, z)`（院落内为 0，外围缓坡回落到边缘）。
-相机为 `OrthographicCamera`，默认沿 `(1, 1, 1)` 45° 等距俯视；轨道中心 `CAMERA.target` 取沙盘
-投影的视觉中心，`frustumHeight` / `minWidth` 按宽高比自动适配，`minZoom = 1` 且禁用平移，
-保证整座沙盘始终完整入画。
+模块边界（`src/`）：
+- `core/RenderManager.js`（渲染器 / 阴影 / 色调映射）、`core/SceneManager.js`（场景生命周期、
+  景观切换与资源释放、挂载环境与相机）、`core/EnvironmentManager.js`（environment 配置协调光照、
+  天气与表面材质，带 `fastForward(seconds)` 便于截图测试）。
+- `landscapes/LandscapeBase.js`（统一接口：build / update / getGroup / getBounds /
+  getSurfaceDescriptors / getGround / getFitSamples / setInteriorLightLevel / dispose）、
+  `LandscapeRegistry.js`、`CottageLandscape.js` 与 `landscapes/cottage/*`（几何与原始材质）。
+  `terrainHeight(x, z)` 在 `landscapes/cottage/terrain.js`。
+- `environment/lighting/`（LightingSystem + 清晨 / 正午 / 黄昏 / 月夜预设，`lighting.azimuth`
+  与 `wind.direction` 均从 +X 朝 +Z 计量；`lighting.intensity` 为倍率，1.5 对应基准强度）。
+- `environment/weather/`（WeatherSystem 平滑天气状态与共享风场；WindEffect / RainEffect /
+  SnowEffect / FrostEffect 各自独立，粒子范围取自 `getBounds()` / `getGround()`，禁止写死景观坐标）。
+- `environment/materials/`（EnvironmentMaterial 通过 onBeforeCompile 片元混合湿润 / 积雪 / 霜冻；
+  SurfaceRegistry 按 `userData.environment` 的 wettable / snowable / frostable 标签包装材质，
+  `restore()` 可还原原始材质；`uEnvGroundY` 随景观地面高度更新）。
+- `environment/presets/environmentPresets.js`（六个环境预设，纯参数）；`controls/`（CameraController
+  正交相机 + 安全区避让 + 自动环绕；GUIController 自定义面板与快捷键）；`config/sceneConfig.js`
+  （渲染 / 相机 / environment 默认值与取值范围）。
 
 渲染注意：
-- **屋顶板必须相对山墙斜面沿法线抬高一个板厚**，否则山墙斜面与屋面共面会 z-fighting，
-  屋顶被渲染成米白色。
+- **屋顶板必须相对山墙斜面沿法线抬高一个板厚**，否则山墙斜面与屋面共面会 z-fighting，屋顶发白。
 - 阴影用 `PCFShadowMap`（r186 中 `PCFSoftShadowMap` 已废弃），`shadowMap.autoUpdate` 保持默认 true。
-- 底座落影是 Canvas 逐像素生成的透明贴图（26 × 26 平面），边缘透明度须衰减到 0，避免硬边。
-- 无外部模型/贴图：全部几何、材质、落影贴图均为程序化生成；围栏与草丛用 `InstancedMesh`，
+- 通用材质里世界法线由 `dFdx/dFdy(vEnvWorldPos)` 求得；贴地积雪只作用在地面以上 0.03–0.3 范围
+  （用 `uEnvGroundY` 相对高度），不要把地面以下（底座岩层侧面）也染白。
+- 相机取景用 `LandscapeBase.getFitSamples()` 的真实顶点采样求投影轮廓中心与一周最大视幅
+  （包围盒“虚角”会让构图偏移）；`CameraController.setInsets()` 按面板占用区域把沙盘居中到安全区。
+- `EnvironmentMaterial` 的 uv 无关、不依赖具体景观；风对象只通过 `userData.environment.wind`
+  声明 `kind: "tree" | "flower" | "instanced"` 与幅度 / 频率 / 相位。
+- 单文件构建 `scripts/build-standalone.mjs` 内联 JS 时必须用函数式 `String.replace`，防止压缩代码中的
+  `$&` 等序列破坏内联结果。
+- 无外部模型 / 贴图：全部几何、材质、落影贴图、粒子均为程序化生成；围栏与草丛用 `InstancedMesh`，
   其余静态构件按材质 `mergeParts` 合并。
 
-调试入口 `window.__cottage`（`renderer / scene / camera / controls / world / resetView /
-setAutoOrbit / setView(azimuthDeg, polarDeg, zoom)`）。`npm run build:single` 生成可直接
-双击打开的单文件 `微观独栋小屋.html`（根目录与 `dist/` 各一份）；`npm run verify:scene`
-（配合 `npm run dev -- --port 5188 --strictPort`）跑 Playwright 冒烟与截图检查。
-`deliverables/` 被根 `.gitignore` 忽略。
+调试入口 `window.__app`（兼容别名 `window.__cottage`）：`THREE / LandscapeBase / registry /
+renderManager / sceneManager / environmentManager / cameraController / gui / switchLandscape /
+fastForward(seconds) / getState()`。`npm run build:single` 生成可直接双击打开的单文件
+`微观独栋小屋.html`（根目录与 `dist/` 各一份）；`npm run verify:scene`（配合
+`npm run dev -- --port 5188 --strictPort`，或 `node scripts/verify-scene.mjs --file ./微观独栋小屋.html`）
+跑 57 项 Playwright 验收与截图；`?ui=0` 隐藏界面用于干净截图。`deliverables/` 被根 `.gitignore` 忽略。
 
 ## 授权
 

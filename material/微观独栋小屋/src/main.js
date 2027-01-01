@@ -1,244 +1,146 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { CAMERA, COLORS } from "./config.js";
-import { createUI, showFallback } from "./ui.js";
-import { createWorld } from "./world/index.js";
+import { SCENE_CONFIG } from "./config/sceneConfig.js";
+import { CameraController } from "./controls/CameraController.js";
+import { GUIController } from "./controls/GUIController.js";
+import { EnvironmentManager } from "./core/EnvironmentManager.js";
+import { RenderManager, supportsWebGL2 } from "./core/RenderManager.js";
+import { SceneManager } from "./core/SceneManager.js";
+import { CottageLandscape } from "./landscapes/CottageLandscape.js";
+import { LandscapeBase } from "./landscapes/LandscapeBase.js";
+import { LandscapeRegistry } from "./landscapes/LandscapeRegistry.js";
 
 /**
- * 主入口：正交等距相机 + OrbitControls。
- * 默认以 45° 等距俯视展示整座沙盘，缓慢自动环绕；拖拽/缩放后短暂停顿再恢复环绕。
+ * 微缩景观与动态天气展示系统 —— 主入口。
+ *
+ * 模块边界：
+ * - LandscapeRegistry / LandscapeBase / CottageLandscape：景观几何、原始材质与环境响应声明
+ * - RenderManager：渲染器、阴影、色调映射与窗口尺寸
+ * - SceneManager：场景生命周期、景观切换、资源释放与系统挂载
+ * - EnvironmentManager：environment 配置 + LightingSystem + WeatherSystem + SurfaceRegistry
+ * - CameraController：正交相机、包围盒自适应取景、OrbitControls 与自动环绕
+ * - GUIController：自定义 HTML 环境控制面板
+ *
+ * 调试入口：window.__app（renderer / scene / camera / environmentManager / sceneManager /
+ * cameraController / registry / gui / switchLandscape / fastForward）
  */
 
-const canvas = document.getElementById("scene");
-
-function supportsWebGL2() {
-  try {
-    return Boolean(document.createElement("canvas").getContext("webgl2"));
-  } catch {
-    return false;
-  }
+function showFallback() {
+  const fallback = document.getElementById("fallback");
+  if (fallback) fallback.hidden = false;
+  const canvas = document.getElementById("scene");
+  if (canvas) canvas.hidden = true;
+  document.querySelectorAll(".hud, .panel-toggle, .env-panel, .hint").forEach((el) => {
+    el.hidden = true;
+  });
 }
 
 function init() {
+  const canvas = document.getElementById("scene");
   if (!supportsWebGL2()) {
     showFallback();
     return;
   }
 
-  let renderer;
+  let renderManager;
   try {
-    renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: "high-performance",
-    });
+    renderManager = new RenderManager({ canvas, config: SCENE_CONFIG.render });
   } catch (error) {
     console.error(error);
     showFallback();
     return;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1.0;
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(COLORS.background);
-
-  const target = new THREE.Vector3(...CAMERA.target);
-  const dir = new THREE.Vector3(...CAMERA.direction).normalize();
-  const homePosition = target.clone().addScaledVector(dir, CAMERA.distance);
-  const homeOffset = homePosition.clone().sub(target);
-  const homeSpherical = new THREE.Spherical().setFromVector3(homeOffset);
-
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 120);
-  camera.position.copy(homePosition);
-  camera.lookAt(target);
-
-  const world = createWorld(scene);
-
-  const controls = new OrbitControls(camera, canvas);
-  controls.target.copy(target);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.075;
-  controls.enablePan = false;
-  controls.rotateSpeed = 0.62;
-  controls.zoomSpeed = 0.85;
-  controls.minZoom = CAMERA.minZoom;
-  controls.maxZoom = CAMERA.maxZoom;
-  controls.minPolarAngle = CAMERA.minPolarAngle;
-  controls.maxPolarAngle = CAMERA.maxPolarAngle;
-  controls.autoRotate = true;
-  controls.autoRotateSpeed = CAMERA.autoRotateSpeed;
-
-  let autoOrbitEnabled = true;
-  let resumeTimer = 0;
-  let tween = null;
-
-  function fitCamera() {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    const aspect = width / height;
-    const frustumHeight = Math.max(CAMERA.frustumHeight, CAMERA.minWidth / aspect);
-    camera.left = (-frustumHeight * aspect) / 2;
-    camera.right = (frustumHeight * aspect) / 2;
-    camera.top = frustumHeight / 2;
-    camera.bottom = -frustumHeight / 2;
-    camera.updateProjectionMatrix();
-  }
-  fitCamera();
-  controls.update();
-
-  function setAutoOrbit(on) {
-    autoOrbitEnabled = on;
-    if (!tween) controls.autoRotate = on;
-    ui.setOrbit(on);
-    window.clearTimeout(resumeTimer);
-  }
-
-  const ui = createUI({
-    onToggleOrbit: () => setAutoOrbit(!autoOrbitEnabled),
-    onReset: () => resetView(true),
+  // ---------- 景观注册与场景 ----------
+  const registry = new LandscapeRegistry();
+  registry.register({
+    id: "cottage",
+    name: "独栋小屋",
+    description: "Low Poly 独栋小屋微缩庭院",
+    create: (config) => new CottageLandscape(config),
   });
 
-  controls.addEventListener("start", () => {
-    window.clearTimeout(resumeTimer);
-    controls.autoRotate = false;
-    if (tween) {
-      tween = null;
-      controls.enabled = true;
-    }
+  const sceneManager = new SceneManager({ registry, config: SCENE_CONFIG });
+  const scene = sceneManager.getScene();
+
+  let gui = null;
+  const cameraController = new CameraController({
+    canvas,
+    config: SCENE_CONFIG.camera,
+    onAutoOrbitChange: () => gui?.syncView(),
   });
 
-  controls.addEventListener("end", () => {
-    window.clearTimeout(resumeTimer);
-    if (!autoOrbitEnabled) return;
-    resumeTimer = window.setTimeout(() => {
-      if (autoOrbitEnabled && !tween) controls.autoRotate = true;
-    }, 2600);
+  const environmentManager = new EnvironmentManager({
+    scene,
+    camera: cameraController.camera,
+    renderer: renderManager.renderer,
   });
 
-  function resetView(animate = true) {
-    window.clearTimeout(resumeTimer);
-    controls.autoRotate = false;
+  sceneManager.bind({ environmentManager, cameraController });
 
-    if (!animate) {
-      camera.position.copy(homePosition);
-      camera.zoom = 1;
-      camera.updateProjectionMatrix();
-      camera.lookAt(target);
-      controls.target.copy(target);
-      controls.enabled = true;
-      controls.update();
-      if (autoOrbitEnabled) controls.autoRotate = true;
-      return;
-    }
-
-    controls.enabled = false;
-    tween = {
-      start: performance.now(),
-      duration: 850,
-      fromOffset: camera.position.clone().sub(target),
-      fromZoom: camera.zoom,
-    };
+  function switchLandscape(id) {
+    return sceneManager.mountLandscape(id);
   }
 
-  function updateTween(now) {
-    if (!tween) return;
-    const t = Math.min(1, (now - tween.start) / tween.duration);
-    const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  // 首个景观：挂载后由环境与相机服务自动取景
+  switchLandscape(SCENE_CONFIG.defaultLandscape);
 
-    const fromSph = new THREE.Spherical().setFromVector3(tween.fromOffset);
-    let dTheta = homeSpherical.theta - fromSph.theta;
-    dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
-    const sph = new THREE.Spherical(
-      THREE.MathUtils.lerp(fromSph.radius, homeSpherical.radius, e),
-      THREE.MathUtils.lerp(fromSph.phi, homeSpherical.phi, e),
-      fromSph.theta + dTheta * e,
-    );
-    camera.position.copy(target).add(new THREE.Vector3().setFromSpherical(sph));
-    camera.zoom = THREE.MathUtils.lerp(tween.fromZoom, 1, e);
-    camera.updateProjectionMatrix();
-    camera.lookAt(target);
+  // ---------- 控制面板 ----------
+  gui = new GUIController({
+    registry,
+    sceneManager,
+    environmentManager,
+    cameraController,
+    onLandscapeRequest: switchLandscape,
+  });
 
-    if (t >= 1) {
-      camera.position.copy(homePosition);
-      camera.zoom = 1;
-      camera.updateProjectionMatrix();
-      camera.lookAt(target);
-      controls.target.copy(target);
-      tween = null;
-      controls.enabled = true;
-      controls.update();
-      if (autoOrbitEnabled) controls.autoRotate = true;
-    }
-  }
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("ui") === "0") gui.setVisible(false);
 
+  // ---------- 窗口尺寸 ----------
   window.addEventListener("resize", () => {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    fitCamera();
+    renderManager.resize();
+    gui.handleResize();
   });
 
-  window.addEventListener("keydown", (event) => {
-    const tag = event.target instanceof HTMLElement ? event.target.tagName : "";
-    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
-    if (event.code === "Space") {
-      event.preventDefault();
-      setAutoOrbit(!autoOrbitEnabled);
-    } else if (event.code === "KeyR") {
-      resetView(true);
-    }
-  });
-
-  canvas.addEventListener("dblclick", () => resetView(true));
-
+  // ---------- 统一 requestAnimationFrame 主循环 ----------
   const timer = new THREE.Timer();
   timer.connect(document);
 
-  renderer.setAnimationLoop(() => {
+  renderManager.renderer.setAnimationLoop(() => {
     timer.update();
     const delta = Math.min(timer.getDelta(), 0.1);
-    const elapsed = timer.getElapsed();
-    updateTween(performance.now());
-    if (!tween) controls.update(delta);
-    world.update(elapsed);
-    renderer.render(scene, camera);
+
+    environmentManager.update(delta);
+    cameraController.update(delta);
+    sceneManager.update(delta, {
+      config: environmentManager.config,
+      wind: environmentManager.weather.windField,
+    });
+    renderManager.render(scene, cameraController.camera);
   });
 
-  // 调试与截图入口
-  window.__cottage = {
-    renderer,
-    scene,
-    camera,
-    controls,
-    world,
-    resetView,
-    setAutoOrbit,
-    /** 设置球坐标机位：azimuth 为水平方位角（度），polar 为与 +Y 轴夹角（度），zoom 为缩放。 */
-    setView(azimuthDeg, polarDeg, zoom = 1) {
-      window.clearTimeout(resumeTimer);
-      tween = null;
-      controls.enabled = true;
-      controls.autoRotate = false;
-      autoOrbitEnabled = false;
-      ui.setOrbit(false);
-      const sph = new THREE.Spherical(
-        CAMERA.distance,
-        THREE.MathUtils.degToRad(polarDeg),
-        THREE.MathUtils.degToRad(azimuthDeg),
-      );
-      camera.position.copy(target).add(new THREE.Vector3().setFromSpherical(sph));
-      camera.zoom = zoom;
-      camera.updateProjectionMatrix();
-      camera.lookAt(target);
-      controls.target.copy(target);
-      controls.update();
-    },
+  // ---------- 调试 / 扩展入口 ----------
+  const app = {
+    THREE,
+    LandscapeBase,
+    registry,
+    renderManager,
+    sceneManager,
+    environmentManager,
+    cameraController,
+    gui,
+    switchLandscape,
+    fastForward: (seconds) => environmentManager.fastForward(seconds),
+    getState: () => ({
+      landscape: sceneManager.getLandscapeId(),
+      environment: environmentManager.getState(),
+      camera: cameraController.getState(),
+      render: renderManager.getInfo(),
+    }),
   };
+  window.__app = app;
+  // 兼容旧版调试入口命名
+  window.__cottage = app;
 }
 
 init();

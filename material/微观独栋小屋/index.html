@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>微观独栋小屋 · Low Poly 微缩庭院</title>
+    <title>微观独栋小屋 · 微缩景观与动态天气</title>
     <meta
       name="description"
-      content="一座 Low Poly 风格的独栋小屋微缩沙盘：米白外墙、深棕坡屋顶、木露台与小院，支持旋转、缩放与自动环绕。"
+      content="模块化 Three.js 微缩景观与动态天气展示系统：Low Poly 独栋小屋沙盘，支持日光/月光切换与风、雨、雪、霜天气效果。"
     />
     <link
       rel="icon"
@@ -29,25 +29,30 @@
         </span>
         <div class="brand__text">
           <h1>微观独栋小屋</h1>
-          <p>Low Poly · 微缩庭院沙盘</p>
+          <p>微缩景观 · 光照与天气</p>
         </div>
       </div>
     </header>
 
-    <p class="hint" aria-hidden="true">拖拽旋转 · 滚轮缩放 · 双击复位</p>
+    <button
+      type="button"
+      class="panel-toggle"
+      data-action="toggle-panel"
+      aria-expanded="false"
+      aria-controls="environment-panel"
+    >
+      <svg class="panel-toggle__icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="M3 6h14M3 10h14M3 14h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        <circle cx="7" cy="6" r="2" fill="var(--cream)" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="13" cy="10" r="2" fill="var(--cream)" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="8.5" cy="14" r="2" fill="var(--cream)" stroke="currentColor" stroke-width="1.5" />
+      </svg>
+      <span class="panel-toggle__label">环境参数</span>
+    </button>
 
-    <footer class="hud hud--bottom">
-      <div class="panel controls" role="group" aria-label="场景控制">
-        <button type="button" class="btn btn--toggle is-active" data-action="toggle-orbit" aria-pressed="true">
-          <span class="btn__dot" aria-hidden="true"></span>
-          <span>自动环绕</span>
-        </button>
-        <span class="controls__divider" aria-hidden="true"></span>
-        <button type="button" class="btn" data-action="reset">
-          <span>重置视角</span>
-        </button>
-      </div>
-    </footer>
+    <aside id="environment-panel" class="env-panel" aria-label="环境控制面板" aria-hidden="true"></aside>
+
+    <p class="hint" aria-hidden="true">拖拽旋转 · 滚轮缩放 · 双击复位 · 空格环绕</p>
 
     <div id="fallback" class="fallback" hidden>
       <h1>需要 WebGL 2</h1>
