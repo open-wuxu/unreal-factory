@@ -1,0 +1,21 @@
+{
+  "name": "weiguan-dudong-xiaowu",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "微观独栋小屋 —— Low Poly 微缩庭院沙盘（Three.js 正交等距场景）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:single": "node scripts/build-standalone.mjs",
+    "preview": "vite preview",
+    "verify:scene": "node scripts/verify-scene.mjs"
+  },
+  "dependencies": {
+    "three": "0.186.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.64.1",
+    "vite": "^7.1.0"
+  }
+}

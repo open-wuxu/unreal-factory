@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>微观独栋小屋 · Low Poly 微缩庭院</title>
+    <meta
+      name="description"
+      content="一座 Low Poly 风格的独栋小屋微缩沙盘：米白外墙、深棕坡屋顶、木露台与小院，支持旋转、缩放与自动环绕。"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ece7dc'/%3E%3Cpath d='M10 32 L32 14 L54 32' fill='none' stroke='%23614535' stroke-width='5' stroke-linejoin='round'/%3E%3Crect x='18' y='31' width='28' height='19' rx='2' fill='%23f4ecdc' stroke='%23614535' stroke-width='3'/%3E%3Crect x='28' y='37' width='8' height='13' rx='1' fill='%23a67a52'/%3E%3Crect x='38' y='37' width='5' height='5' fill='%23b1c4c3' stroke='%2384603f' stroke-width='1.5'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="低多边形风格的独栋小屋微缩庭院沙盘"></canvas>
+
+    <header class="hud hud--top">
+      <div class="brand">
+        <span class="brand__badge" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M6 20.5 20 9l14 11.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M11 19.5V30h18V19.5" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
+            <path d="M17.5 30v-7h5v7" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+            <path d="M4 33.5c5-1.6 9.5-1.6 14 0s11 1.6 18 0" stroke="var(--sage)" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+        </span>
+        <div class="brand__text">
+          <h1>微观独栋小屋</h1>
+          <p>Low Poly · 微缩庭院沙盘</p>
+        </div>
+      </div>
+    </header>
+
+    <p class="hint" aria-hidden="true">拖拽旋转 · 滚轮缩放 · 双击复位</p>
+
+    <footer class="hud hud--bottom">
+      <div class="panel controls" role="group" aria-label="场景控制">
+        <button type="button" class="btn btn--toggle is-active" data-action="toggle-orbit" aria-pressed="true">
+          <span class="btn__dot" aria-hidden="true"></span>
+          <span>自动环绕</span>
+        </button>
+        <span class="controls__divider" aria-hidden="true"></span>
+        <button type="button" class="btn" data-action="reset">
+          <span>重置视角</span>
+        </button>
+      </div>
+    </footer>
+
+    <div id="fallback" class="fallback" hidden>
+      <h1>需要 WebGL 2</h1>
+      <p>请使用支持 WebGL 2 的桌面浏览器打开本页。</p>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

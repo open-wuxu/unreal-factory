@@ -14,6 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   master 下的同名目录只有本地构建产物，没有源码。详见「上海外滩 v3.0」一节。
 - `material/枫桥夜泊/` — 独立的《枫桥夜泊》三维诗词短片项目，详见后文。
 - `material/一树鎏金·秋日银杏树/` — 独立的程序化秋日银杏树展示与 30 秒短片，详见后文。
+- `material/微观独栋小屋/` — 独立的 Low Poly 独栋小屋微缩庭院沙盘，详见后文。
 - 代码中出现的 `UnrealBloomPass` 是 three.js 自带的后处理通道，同样与 Unreal Engine 无关。
 
 ## 文档与提示词
@@ -265,6 +266,31 @@ AAC 48 kHz 立体声），`deliverables/yishu-liujin-1080p60-silent.mp4` 是无�
 
 调试入口 `window.__qingyun`；`?film=1&capture=1` 下暴露 `window.__capture.renderAt(t)`。
 导出命令见 `material/诛仙青云山七峰/README.md`。
+
+## 微观独栋小屋（独立 Three.js 项目）
+
+`material/微观独栋小屋/` 是独立的 Vite + Three.js 项目：Low Poly 微缩庭院沙盘，
+需求见 `prompt/微观独栋小屋.md`，说明见该目录 `README.md`。
+
+场景基准：方形底座 12 × 12、厚 1.3（顶面 y = 0），房屋位于 (-0.5, -1.5)，正面朝 +Z；
+地形唯一真值是 `src/world/terrain.js` 的 `terrainHeight(x, z)`（院落内为 0，外围缓坡回落到边缘）。
+相机为 `OrthographicCamera`，默认沿 `(1, 1, 1)` 45° 等距俯视；轨道中心 `CAMERA.target` 取沙盘
+投影的视觉中心，`frustumHeight` / `minWidth` 按宽高比自动适配，`minZoom = 1` 且禁用平移，
+保证整座沙盘始终完整入画。
+
+渲染注意：
+- **屋顶板必须相对山墙斜面沿法线抬高一个板厚**，否则山墙斜面与屋面共面会 z-fighting，
+  屋顶被渲染成米白色。
+- 阴影用 `PCFShadowMap`（r186 中 `PCFSoftShadowMap` 已废弃），`shadowMap.autoUpdate` 保持默认 true。
+- 底座落影是 Canvas 逐像素生成的透明贴图（26 × 26 平面），边缘透明度须衰减到 0，避免硬边。
+- 无外部模型/贴图：全部几何、材质、落影贴图均为程序化生成；围栏与草丛用 `InstancedMesh`，
+  其余静态构件按材质 `mergeParts` 合并。
+
+调试入口 `window.__cottage`（`renderer / scene / camera / controls / world / resetView /
+setAutoOrbit / setView(azimuthDeg, polarDeg, zoom)`）。`npm run build:single` 生成可直接
+双击打开的单文件 `微观独栋小屋.html`（根目录与 `dist/` 各一份）；`npm run verify:scene`
+（配合 `npm run dev -- --port 5188 --strictPort`）跑 Playwright 冒烟与截图检查。
+`deliverables/` 被根 `.gitignore` 忽略。
 
 ## 授权
 

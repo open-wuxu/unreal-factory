@@ -1,0 +1,67 @@
+import * as THREE from "three";
+
+/**
+ * 共享材质表：莫兰迪柔和配色，哑光黏土质感。
+ * 所有模块从同一份材质表取用，减少材质切换与显存占用。
+ */
+export function createMaterials() {
+  const std = (color, options = {}) =>
+    new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, ...options });
+  const flat = (color, options = {}) => std(color, { flatShading: true, ...options });
+
+  return {
+    // 房屋
+    wall: std(0xf4ecdc, { roughness: 0.95 }),
+    wallTrim: std(0xe8dcc7, { roughness: 0.95 }),
+    foundation: std(0xb8ae9f),
+    roof: std(0x614535, { roughness: 0.9 }),
+    roofTrim: std(0x775640, { roughness: 0.9 }),
+    roofShingle: std(0x6c4e3b, { roughness: 0.9 }),
+    chimney: std(0xa98d7c, { roughness: 0.95 }),
+    chimneyCap: std(0x867060),
+    wood: std(0xa67a52),
+    woodDark: std(0x84603f),
+    woodLight: std(0xc19b71),
+    door: std(0x9d6f49),
+    doorPanel: std(0x8a6040),
+    deckA: std(0xb68f67),
+    deckB: std(0xac855d),
+    deckFrame: std(0x8b6747),
+    glass: std(0xb1c4c3, {
+      roughness: 0.28,
+      metalness: 0.05,
+      emissive: 0xf6e4c0,
+      emissiveIntensity: 0.14,
+    }),
+    mullion: std(0xf1e7d4),
+    metal: std(0xb9965b, { roughness: 0.45, metalness: 0.55 }),
+    lampGlow: std(0xffe2ae, { emissive: 0xffc97a, emissiveIntensity: 0.7, roughness: 0.6 }),
+
+    // 院落与道具
+    fencePost: std(0xb3926b),
+    fenceRail: std(0xc4a47d),
+    gate: std(0xb08e67),
+    gateDark: std(0x987752),
+    stone: flat(0xcac2b4),
+    stoneWarm: flat(0xd3cbbc),
+    stoneCool: flat(0xb9b1a4),
+    soil: std(0x6c5341, { roughness: 0.98 }),
+
+    // 植被
+    leafA: flat(0x7f9d77),
+    leafB: flat(0x8fab82),
+    leafC: flat(0xa1b98f),
+    leafD: flat(0x75936e),
+    trunk: flat(0x735946),
+    rockA: flat(0xb7afa2),
+    rockB: flat(0xa59d91),
+    rockC: flat(0xc2baad),
+    stem: std(0x7f9a75, { roughness: 0.9 }),
+    flowerPink: flat(0xd9a3a0),
+    flowerYellow: flat(0xe4c67f),
+    flowerLavender: flat(0xb4a5c5),
+    flowerCream: flat(0xf2e8d6),
+    flowerCoral: flat(0xd9a58d),
+    grass: flat(0xffffff, { roughness: 0.92 }),
+  };
+}
